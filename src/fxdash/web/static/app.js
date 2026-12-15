@@ -7,8 +7,10 @@
 // that definition and never phrase it as "caused".
 import { t, getLang, setLang } from "./i18n.js";
 import * as CH from "./charts.js";
+import { comparisonShell, bindComparison } from "./comparison.js";
+import { bindTiming } from "./timing.js";
 import { methodologyHtml } from "./methodology.js";
-import { researchHtml, researchOptions } from "./research.js";
+import { researchHtml, researchOptions, bindHistory } from "./research.js";
 import { structureShell, structureHtml, structureOptions } from "./structure.js";
 import { rankedContributions, residualFlag } from "./presentation.js";
 import { driversHtml } from "./context.js";
@@ -35,7 +37,11 @@ const state = {
   meta: null,
   quotes: null,
   pendingQuotes: null,
+  quoteRefreshFailed: false,
   ranges: {},
+  compare: {range:"6m", pair:null, sort:{key:"change",direction:-1}},
+  checks: {arm:"lag1", period:"all", pair:"USDNOK", weight:50, showMix:false},
+  historyDate: {},
   openPair: null,
   focusPair: null,
   openStory: null,
@@ -246,7 +252,7 @@ function acceptQuotes(data) {
 }
 
 function syncNotices() {
-  const host = document.getElementById("runtime-status");
+  const host = document.getElementById("updates");
   if (!host) return;
   let notices = host.querySelector("#frontend-notices");
   if (!notices) {
@@ -260,7 +266,6 @@ function syncNotices() {
     + (quoteUpdate ? `<div class="quote-update" role="status"><span>${esc(t("quotes.available"))}</span>
       <button class="btn" type="button" data-quotes-refresh>${esc(t("quotes.refresh"))}</button></div>` : "");
   if (!notices.children.length) { notices.remove(); return; }
-  host.hidden = false;
   const retry = viewFeedback?.retry;
   notices.querySelector('[data-view-retry]')?.addEventListener("click", () => retry?.());
   notices.querySelector('[data-quotes-refresh]')?.addEventListener("click", () => {
@@ -289,6 +294,7 @@ function commitView(view, html, context, quotes) {
   if (quotes !== undefined) acceptQuotes(quotes);
   else if (state.pendingQuotes && !view.querySelector('[data-card]')) acceptQuotes(state.pendingQuotes);
   if (viewFeedback?.kind === "loading") viewFeedback = null;
+  syncDates();
   view.removeAttribute("aria-busy");
   syncNotices();
   restoreControl(context, () => context.generation === renderGeneration);
@@ -302,8 +308,16 @@ function pageHeading({title, meta = "", className = ""}) {
   </header>`;
 }
 
+function syncDates() {
+  // A quote refresh and an attribution run can finish on different sessions.
+  const asOf = state.runtime?.runtime?.attribution_as_of;
+  document.querySelectorAll("[data-as-of]").forEach(node => {
+    node.classList.toggle("same-date", !!asOf && node.dataset.asOf === asOf);
+  });
+}
+
 function marketStamp(date) {
-  return `<div class="page-heading__stamp"><span>${esc(t("page.data.through"))}</span>
+  return `<div class="page-heading__stamp" data-as-of="${esc(date || "")}"><span>${esc(t("page.data.through"))}</span>
     ${date ? `<time datetime="${esc(date)}">${esc(longDate(date))}</time>` : `<span>${esc(t("page.data.unavailable"))}</span>`}</div>`;
 }
 
@@ -330,9 +344,13 @@ async function renderTape() {
   let data;
   try { data = await api("/market/ticker"); } catch (e) { data = null; }
   if (request !== tapeRequest) return;
+  const wasOffline = state.quoteRefreshFailed;
+  state.quoteRefreshFailed = !data?.available && !!state.quotes;
+  if (state.quoteRefreshFailed) markQuoteFailure();
   if (build.mode === "live" && data?.available && document.querySelector('#view [data-card]')
       && quoteSignature(data) !== quoteSignature(state.quotes)) {
     state.pendingQuotes = data;
+    if (wasOffline) paintTape(state.quotes);
     syncNotices();
     return;
   }
@@ -341,11 +359,29 @@ async function renderTape() {
   syncNotices();
 }
 
-function paintTape(data) {
+// Keep the saved card snapshot and any pending quote update intact during an
+// outage, but stop the moving strip and show the date of the saved snapshot.
+function markQuoteFailure() {
   const tape = document.getElementById("tape");
   const session = document.getElementById("session");
+  if (!tape || !session) return;
+  tape.hidden = true;
+  session.classList.remove("same-date");
+  session.removeAttribute("data-as-of");
+  session.classList.add("quote-offline");
+  session.hidden = false;
+  session.textContent = t("quotes.offline") + " · " + (state.quotes?.session_date || "—");
+}
+
+function paintTape(data) {
+  if (state.quoteRefreshFailed) return markQuoteFailure();
+  const tape = document.getElementById("tape");
+  const session = document.getElementById("session");
+  session.classList.remove("quote-offline");
 
   if (data && data.available && data.session_date) {
+    session.dataset.asOf = data.session_date;
+    syncDates();
     session.innerHTML = `<i></i>${esc(t("tape.session"))} ${
       esc(CH.shortDate(data.session_date)).toUpperCase()}`;
     session.hidden = false;
@@ -492,7 +528,7 @@ function healthPanel() {
 
 /* ------------------------------------------------------------------ theme */
 const getTheme = () => {
-  try { return localStorage.getItem("fxdash.theme") || "dark"; } catch (e) { return "dark"; }
+  try { return localStorage.getItem("fxdash.theme") || "light"; } catch (e) { return "light"; }
 };
 function applyTheme(theme) {
   document.documentElement.setAttribute("data-theme", theme);
@@ -510,10 +546,9 @@ function renderThemeButton() {
 /* ------------------------------------------------------------------ top bar */
 function renderNav(route) {
   const nav = document.getElementById("nav");
-  const links = [["#/news", t("nav.news")], ["#/fx", t("nav.fx")],
-    ["#/attribution", t("nav.attribution")]];
-  const section = route.startsWith("/research/") || route.startsWith("/methodology")
-    ? "/attribution" : route;
+  const links = [["#/fx", t("nav.fx")], ["#/attribution", t("nav.attribution")],
+    ["#/checks", t("nav.checks")], ["#/news", t("nav.news")], ["#/methodology", t("nav.methods")]];
+  const section = route.startsWith("/research/") ? "/attribution" : route;
   nav.innerHTML = links.map(([href, text]) => {
     const active = section.startsWith(href.slice(1));
     return `<a href="${href}"${active ? ' aria-current="page"' : ""}>${esc(text)}</a>`;
@@ -1042,12 +1077,16 @@ function composeRead(daily) {
 // shown side by side, never merged (2026-09-03 ruling 5).
 // A chip is not an alert and does not feed the status colour; with too little
 // data nothing is rendered, rather than faking agreement.
+function robustnessTip(st) {
+  const num = (v) => (v == null ? "n/a" : v.toFixed(2));
+  return t("robust.tip", { r: num(st.d_ridge_n1), l: num(st.d_lasso_n1) });
+}
+
 function robustnessChips(st) {
   if (!st || !st.available) return "";
-  const num = (v) => (v == null ? "n/a" : v.toFixed(2));
-  const tip = t("robust.tip", { r: num(st.d_ridge_n1), l: num(st.d_lasso_n1) });
+  const tip = robustnessTip(st);
   if (st.agree) {
-    return `<span class="rchip rchip--ok" title="${esc(tip)}">${esc(t("robust.agree"))}</span>`;
+    return `<span class="rchip rchip--ok" title="${esc(t("robust.agree"))} · ${esc(tip)}">${esc(t("robust.agree"))}</span>`;
   }
   return (st.states || []).map((k) => {
     if (k === "ridge_diverge") {
@@ -1079,8 +1118,10 @@ function leadingFactorsHtml(values, scale = 1) {
     }).join("") : `<span>${esc(t("drivers.empty"))}</span>`}</div>`;
 }
 
-function cardHtml(pair, row, counts, robust, quotes = state.quotes) {
+function cardHtml(pair, row, counts, robust, quotes = state.quotes, sharedProvisional = false) {
   const q = (quotes && quotes.items.find((x) => x.pair === pair)) || null;
+  const agreed = robust?.available && robust.agree;
+  const comparison = agreed ? t("robust.agree")+" · "+robustnessTip(robust) : "";
   const meter = meterOf(row), [ms, me, mr] = meter.shares;
   const open = state.openPair === pair;
   const n = counts[pair] || 0;
@@ -1088,20 +1129,19 @@ function cardHtml(pair, row, counts, robust, quotes = state.quotes) {
   return `<div class="card" role="button" tabindex="0" data-card="${pair}"
     aria-expanded="${open}">
     <div class="card__head">
-      <div class="card__name">${esc(label(pair))}</div>
-      ${robustnessChips(robust)}
+      <div class="card__name" ${agreed ? `title="${esc(comparison)}"` : ""}><i style="background:var(--${pair})"></i>${esc(label(pair))}</div>
+      ${agreed ? "" : robustnessChips(robust)}
       ${residualFlag(row) ? `<span class="rchip rchip--residual">${esc(t("residual.large"))}</span>` : ""}
-      ${row && row.provisional ? `<span class="tag">${esc(t("quote.provisional"))}</span>` : ""}
+      ${row?.provisional && !sharedProvisional ? `<span class="tag">${esc(t("quote.provisional"))}</span>` : ""}
       ${n ? `<div class="card__news">${n} ${esc(t("fx.stories"))}</div>` : ""}
     </div>
     <div class="card__px">
       <div class="card__last">${q ? fmtLevel(q.last, q.digits) : "n/a"}</div>
       <div class="card__chg" style="color:${dirColor(row?.y || 0)}">${
         fmtBp1(row?.y == null ? null : row.y * 1e4)} bp <small>${esc(t("return.log"))}</small></div>
-      <div class="card__arrow" style="color:${dirColor(q ? q.direction : 0)}">${
-        q ? arrow(q.direction) : ""}</div>
     </div>
-    <div class="card__basis">${esc(t("price.daily"))} ${q ? fmtPct(q.chg_pct) : "n/a"}</div>
+    <div class="card__basis"><span title="${esc(t("price.daily"))}">1D ${q ? fmtPct(q.chg_pct) : "n/a"}</span>
+      <span>${esc(t("fx.fit"))} ${row && row.r2_full != null ? row.r2_full.toFixed(3) : "n/a"}</span></div>
     <div class="plot">
       <div class="plot__main">
         <div class="plot__box" data-chart="${pair}"></div>
@@ -1122,7 +1162,6 @@ function cardHtml(pair, row, counts, robust, quotes = state.quotes) {
         <div><i class="split__swatch--exogenous"></i>${esc(t("exo"))} <b>${fmtBp1(row?.exogenous == null ? null : row.exogenous * 1e4)} bp</b> <small>(${fmtShare(me)})</small></div>
         <div><i class="split__swatch--residual"></i>${esc(t("res"))} <b>${fmtBp1(row?.residual == null ? null : row.residual * 1e4)} bp</b> <small>(${fmtShare(mr)})</small></div>
       </div>
-      <div class="hint nowrap card__fit">${esc(t("fx.fit"))} ${row && row.r2_full != null ? row.r2_full.toFixed(3) : "n/a"}</div>
     </div>
     ${leadingFactorsHtml(row?.contributions, 1e4)}
     <a class="card__research" href="#/research/${pair}">${esc(t("research.open"))} ↗</a>
@@ -1232,20 +1271,37 @@ async function pageFX(view, isCurrent, context) {
 
   const robust = overview.robustness || {};
   const quotes = context.quoteSnapshot;
-  const grid = pairs.map(p => cardHtml(p, byPair[p], counts, robust[p], quotes));
+  const sharedProvisional = pairs.length > 0 && pairs.every(p => byPair[p]?.provisional);
+  const grid = pairs.map(p => cardHtml(p, byPair[p], counts, robust[p], quotes, sharedProvisional));
+  const helpers = {esc,t,zh:getLang()==="zh",label,fmtLevel,fmtPct,dirColor,mount};
+  // Only share identical price requests within this render, never across snapshots.
+  const requests = new Map();
+  const load = (pair,range) => {
+    const path = `/market/series/${pair}?range=${range}`;
+    if (!requests.has(path)) requests.set(path,api(path).then(row => {
+      if (!CH.sparkObservation(row)) requests.delete(path);
+      return row;
+    }).catch(err => { requests.delete(path); throw err; }));
+    return requests.get(path);
+  };
 
   commitView(view, `
-    ${pageHeading({title: t("page.fx.title"),
-      meta: marketStamp(overview.as_of) + `<p class="page-heading__basis">${esc(t("page.fx.basis", {model: model.toUpperCase(), window: win}))}</p>`})}
-    <div class="col gap32">
-      <div class="read">
-        <div class="read__head">
-          <div class="read__title">${esc(t("read.title"))}</div>
-          <span class="tag">${esc(t("read.pending"))}</span>
+    <div class="fx-layout">
+      ${comparisonShell(helpers,state.compare)}
+      <div class="fx-section">
+        <h2>${esc(t("fx.breakdown"))}</h2>
+        <time class="fx-model" data-as-of="${esc(overview.as_of || "")}">${esc(overview.as_of || t("page.data.unavailable"))}</time>
+        <span class="fx-model" title="${esc(t("page.fx.basis", {model: model.toUpperCase(), window: win}))}">${esc(model.toUpperCase())} · ${esc(win)}</span>
+        ${sharedProvisional ? `<span class="fx-preview">${esc(t("quote.provisional"))}</span>` : ""}
+        <div class="fx-tools">
+          <button type="button" aria-controls="fx-read" aria-expanded="false">${esc(t("read.title"))}</button>
+          <a href="#/attribution">${esc(t("fx.all"))} ↗</a>
         </div>
+      </div>
+      <section id="fx-read" hidden>
         <p class="read__body">${esc(composeRead(daily))}</p>
         <div class="read__note">${esc(t("read.note"))}</div>
-      </div>
+      </section>
       <div class="cards">${grid.join("")}</div>
       <div class="helpwrap">
         <button class="helpbtn" type="button" id="helpbtn" aria-pressed="${state.helpOpen}">
@@ -1281,6 +1337,12 @@ async function pageFX(view, isCurrent, context) {
     pairRowAnchor(view, state.openPair)?.insertAdjacentHTML("afterend", pairNewsHtml(state.openPair, feed));
   }
 
+  const readToggle = view.querySelector('[aria-controls="fx-read"]');
+  readToggle.onclick = () => {
+    const read = view.querySelector("#fx-read");
+    read.hidden = !read.hidden;
+    readToggle.setAttribute("aria-expanded", String(!read.hidden));
+  };
   view.querySelector("#helpbtn").onclick = () => {
     state.helpOpen = !state.helpOpen;
     const btn = view.querySelector("#helpbtn");
@@ -1314,14 +1376,15 @@ async function pageFX(view, isCurrent, context) {
         state.ranges[pair] = b.dataset.r;
         box.querySelectorAll("button").forEach((x) =>
           x.setAttribute("aria-pressed", String(x === b)));
-        drawPrice(pair);
+        drawPrice(pair,load);
       };
     });
   });
   // After a full repaint that arrives with a panel already expanded (model,
   // window or language switch), day analysis buttons have to be rebound too
   bindPairPanel(state.openPair);
-  pairs.forEach(drawPrice);
+  bindComparison(view,pairs,state.compare,load,helpers);
+  pairs.forEach(pair => drawPrice(pair,load));
   const focusPair = state.focusPair;
   state.focusPair = null;
   if (focusPair) requestAnimationFrame(() => {
@@ -1341,7 +1404,7 @@ function renderPriceLabels(pair) {
   axis.innerHTML = CH.xLabels(dates, count).map(value => `<span>${esc(value)}</span>`).join("");
 }
 
-async function drawPrice(pair) {
+async function drawPrice(pair, load) {
   const box = document.querySelector(`[data-chart="${pair}"]`);
   const yaxis = document.querySelector(`[data-yaxis="${pair}"]`);
   const xaxis = document.querySelector(`[data-xaxis="${pair}"]`);
@@ -1350,7 +1413,7 @@ async function drawPrice(pair) {
   priceRequests.set(pair, request);
   const range = state.ranges[pair] || "6m";
   let data;
-  try { data = await api(`/market/series/${pair}?range=${range}`); }
+  try { data = await load(pair,range); }
   catch (e) { data = { available: false, reason: "no_cache" }; }
   // A slower earlier range, or a chart from a previous page, must not dispose
   // the current chart or replace the latest selection with its old response.
@@ -1418,12 +1481,21 @@ async function pageAttribution(view, isCurrent, context) {
     `<div><i style="background:var(--b-${k})"></i>${esc(t("bucket."+k) === "bucket."+k ? data.bucket_labels[k] : t("bucket."+k))}</div>`).join("");
 
   const robust = data.robustness || {};
+  const allAgree = rows.length > 0 && rows.every(r => robust[r.pair]?.available && robust[r.pair].agree);
+  const consensus = allAgree ? `<details class="attr-consensus">
+    <summary>${esc(t("attr.robust"))} · ${esc(t("robust.agree"))}</summary>
+    <p>${esc(t("robust.units"))}</p>
+    <table><thead><tr><th>${esc(t("attr.pair"))}</th><th>Ridge</th><th>Post-Lasso</th></tr></thead>
+      <tbody>${rows.map(({pair}) => `<tr><th>${esc(label(pair))}</th>${["d_ridge_n1","d_lasso_n1"].map(k =>
+        `<td>${robust[pair][k]?.toFixed(2) ?? "—"}</td>`).join("")}</tr>`).join("")}</tbody>
+    </table>
+  </details>` : "";
   const body = rows.map((r) => `<div class="attrrow">
       <div class="name"><a href="#/research/${r.pair}">${esc(label(r.pair))} ↗</a></div>
       <div class="num r" style="color:${dirColor(r.y_bp)}">${fmtBp1(r.y_bp)}</div>
       ${divergingRow(r, order, half)}
       <div class="num r attrresidual" data-label="${esc(t("res"))}">${fmtBp1(r.residual_bp)}</div>
-      <div class="rcell">${robustnessChips(robust[r.pair]) || '<span class="hint">n/a</span>'}</div>
+      ${allAgree ? "" : `<div class="rcell">${robustnessChips(robust[r.pair]) || '<span class="hint">n/a</span>'}</div>`}
       ${leadingFactorsHtml(r.contributions_bp)}
     </div>`).join("");
 
@@ -1471,27 +1543,32 @@ async function pageAttribution(view, isCurrent, context) {
       meta: `<div class="dateline">${esc(t("attr.period", {
         start: rows[0] ? rows[0].start : "", end: rows[0] ? rows[0].end : "" }))} <span>${esc(t("return.log"))} bp</span></div>`})}
     <div class="col gap24">
+      <div class="attr-toolbar">
       <div class="ctlrow"><span class="lbl">${esc(t("attr.horizon"))}</span>
         <div class="ctl" id="periodctl">${[1,5,21].map(d => `<button type="button" data-days="${d}" aria-pressed="${context.period === d}">${esc(t("period."+d))}</button>`).join("")}</div>
       </div>
       <div class="ctlrow attr-options">${controls(context)}
+        <a class="study-link" href="#/checks">${esc(t("nav.checks"))} ↗</a>
         <a class="method-link" href="#/methodology">${esc(t("attr.methodology"))} ↗</a>
+      </div>
       </div>
       <div class="attr-notes"><details><summary>${esc(t("attr.reading"))}</summary>
         <p class="stack-note">${esc(t("attr.blurb"))} ${esc(t("attr.basis"))}</p>
-      </details>${rows.some(r=>r.contains_provisional) ? `<span class="hint">${esc(t("attr.provisional"))}</span>` : ""}</div>
+      </details>${rows.some(r=>r.contains_provisional) ? `<span class="hint">${esc(t("attr.provisional"))}</span>` : ""}
+        ${consensus}
+      </div>
       <div class="legend">${legend}</div>
-      <div class="hint attr-badge-basis">${esc(t("attr.robust"))}</div>
-      <div class="table-scroll" tabindex="0" role="region" aria-label="${esc(t("attr.title"))}"><div class="col attrtable">
+      ${allAgree ? "" : `<div class="hint attr-badge-basis">${esc(t("attr.robust"))}</div>`}
+      <div class="table-scroll" tabindex="0" role="region" aria-label="${esc(t("attr.title"))}"><div class="col attrtable${allAgree ? " shared-status" : ""}">
         <div class="attrhead"><div>${esc(t("attr.pair"))}</div>
           <div class="r">${esc(t("attr.move"))}</div>
           <div>${esc(t("attr.decomp"))}</div>
           <div class="r">${esc(t("res"))}</div>
-          <div>${esc(t("attr.robust"))}</div></div>
+          ${allAgree ? "" : `<div>${esc(t("attr.robust"))}</div>`}</div>
         ${body}
         <div class="attrscale"><div></div><div></div>
           <div class="axis"><span>${-half} bp</span><span>0</span><span>+${half} bp</span></div>
-          <div></div><div></div></div>
+          <div></div>${allAgree ? "" : "<div></div>"}</div>
       </div></div>
       <div class="col gap16">
         <div class="between">
@@ -1539,16 +1616,48 @@ async function pageResearch(view, pair, isCurrent, context) {
   if (!data.dates.length) return;
   const factorSelect = view.querySelector('#beta-factor');
   if ([...factorSelect.options].some(option => option.value === context.restore?.factor)) factorSelect.value = context.restore.factor;
-  const draw = () => {
-    const factor = view.querySelector("#beta-factor").value;
-    const options = researchOptions(data, factor);
-    for (const [key, option] of Object.entries(options)) {
-      charts.get("research:"+key)?.dispose();
-      mount(view.querySelector(`[data-research="${key}"]`), option, "research:"+key);
+  let index = data.dates.indexOf(state.historyDate[pair]);
+  if (index < 0) index = data.dates.length-1;
+  const draw = key => {
+    const options = researchOptions(data,factorSelect.value,index);
+    if (key) {
+      charts.get("research:"+key)?.setOption(options[key],true);
+      return;
     }
+    for (const [id, option] of Object.entries(options))
+      mount(view.querySelector(`[data-research="${id}"]`), option, "research:"+id);
   };
-  view.querySelector("#beta-factor").onchange = draw;
+  factorSelect.onchange = () => draw("beta");
   draw();
+  bindHistory(view,data,index,i => {
+    index = i;
+    state.historyDate[pair] = i === data.dates.length-1 ? null : data.dates[i];
+    draw("contribution");
+  });
+}
+
+async function pageChecks(view,isCurrent,context) {
+  let data;
+  try { data = await api("/research/timing"); }
+  catch (error) {
+    // Older running servers and pre-study static archives lack this route.
+    if (error.status !== 404) throw error;
+    if (!isCurrent()) return;
+    const localUpgrade = build.mode === "live" && location.origin === "http://127.0.0.1:8321";
+    commitView(view, `${pageHeading({title:t("nav.checks")})}
+      <p>${esc(t("checks.missing"))}</p>
+      ${localUpgrade ? `<a class="study-link" href="http://127.0.0.1:8322/#/checks">${esc(t("checks.upgrade"))} ↗</a>` : ""}`,context);
+    return;
+  }
+  if (!isCurrent()) return;
+  const demo = context.route.match(/^\/checks\/blend\/(USD[A-Z]{3})$/);
+  if (demo && shownContext?.route !== context.route && data.pairs?.[demo[1]]?.clocks) {
+    Object.assign(state.checks, {arm:"blend", period:"all", pair:demo[1], weight:50, showMix:true});
+  }
+  const meta = data.available ? marketStamp(data.as_of) +
+    `<p class="page-heading__basis">OLS / ${data.window} · ${esc(t("checks.basis"))}</p>` : "";
+  commitView(view,`${pageHeading({title:t("nav.checks"),meta})}<article id="timing"></article>`,context);
+  bindTiming(view,data,state.checks,{zh:getLang()==="zh",esc,t});
 }
 
 /* ------------------------------------------------------------- Methodology */
@@ -1593,8 +1702,10 @@ async function render(options = {}) {
   const view = document.getElementById("view");
   const route = (location.hash || "#/fx").slice(1);
   const page = route.startsWith("/news") ? "news" : route.startsWith("/attribution") ? "attribution"
+    : route.startsWith("/checks") ? "checks"
     : route.startsWith("/research/") ? "research" : route.startsWith("/methodology") ? "methodology" : "fx";
   const pageTitle = page === "fx" ? t("page.fx.title") : page === "news" ? t("news.page.title")
+    : page === "checks" ? t("nav.checks")
     : page === "attribution" ? t("attr.title") : page === "methodology" ? t("page.methodology.title") : label(route.split("/")[2]);
   const context = {generation, route, page, title: `${pageTitle} | FX Dashboard`, model:state.model, window:state.window,
     period:state.period, control:options.control, quoteSnapshot:options.quoteSnapshot || state.quotes,
@@ -1636,6 +1747,7 @@ async function render(options = {}) {
     context.window = state.window;
     if (viewFeedback) { viewFeedback.text = loadingText(); syncNotices(); }
     if (route.startsWith("/news")) await pageNews(view, isCurrent, context);
+    else if (route.startsWith("/checks")) await pageChecks(view,isCurrent,context);
     else if (route.startsWith("/attribution")) await pageAttribution(view, isCurrent, context);
     else if (route.startsWith("/methodology")) await pageMethodology(view, isCurrent, context);
     else if (route.startsWith("/research/")) await pageResearch(view, route.split("/")[2], isCurrent, context);
@@ -1685,8 +1797,20 @@ async function renderRuntime() {
   el.innerHTML=runtimeHtml(state.runtime,build);
   el.querySelector('details').open=!!open;
   el.hidden=false;
+  syncDates();
   syncNotices();
 }
+window.addEventListener("click", event => {
+  const details = document.querySelector("#runtime-status [open]");
+  if (details && !details.contains(event.target)) details.open = false;
+});
+window.addEventListener("keydown", event => {
+  const details = document.querySelector("#runtime-status [open]");
+  if (event.key === "Escape" && details) {
+    details.open = false;
+    details.querySelector("summary").focus();
+  }
+});
 window.addEventListener("resize", () => {
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => {

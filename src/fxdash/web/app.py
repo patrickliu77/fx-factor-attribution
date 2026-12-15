@@ -243,6 +243,12 @@ def create_app(output_dir: Path | None = None,
             "data_version": s.data_version,
         }
 
+    @api.get("/research/timing")
+    def research_timing():
+        from .timing import timing_report
+
+        return timing_report(snap())
+
     @api.get("/research/comparison")
     def research_comparison(window: int = Query(DEFAULT_WINDOW)):
         s = snap()

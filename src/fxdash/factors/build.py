@@ -32,6 +32,7 @@ from ..data.alignment import (
     offset_for,
 )
 from ..data.base import record
+from ..data.fx_quality import fx_sessions
 
 def _log_return(series: pd.Series) -> pd.Series:
     return np.log(series.where(series > 0)).diff()
@@ -106,7 +107,9 @@ def build_pair_panel(pair: str, raw, overrides: dict | None = None) -> pd.DataFr
     class's offset; normal runs pass None.
     """
     y_full = raw.fx_returns[pair]
-    index = pd.DatetimeIndex(y_full.dropna().index)
+    # Masked returns are ineligible outcomes, not missing trading sessions.
+    # Removing the date here would shift both the clocks and spread differences.
+    index = fx_sessions(raw, pair)
 
     usd_offset = offset_for(pair, USD_CLOSE, overrides)
     columns: dict[str, pd.Series] = {}

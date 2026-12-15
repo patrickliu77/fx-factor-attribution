@@ -13,7 +13,8 @@ import numpy as np
 import pandas as pd
 
 from ..config import CMDTY_TICKERS, DIRECTION_RANGES, ETF_TICKERS, FX_TICKERS, START
-from .base import get_series, record
+from .base import get_frame, get_series, record
+from .fx_quality import quote_flags
 
 log = logging.getLogger(__name__)
 
@@ -51,7 +52,7 @@ def last_closed_bar_date(now=None) -> pd.Timestamp:
     return cutoff.tz_localize(None)
 
 
-def _download(ticker: str, auto_adjust: bool) -> pd.Series:
+def _download(ticker: str, auto_adjust: bool, *, with_bounds=False) -> pd.Series | pd.DataFrame:
     import yfinance
 
     frame = yfinance.download(
@@ -69,6 +70,12 @@ def _download(ticker: str, auto_adjust: bool) -> pd.Series:
         frame = frame.xs(ticker, axis=1, level=-1)
     if "Close" not in frame.columns:
         raise RuntimeError(f"yfinance has no Close column: {ticker}, got {list(frame.columns)}")
+    # Daily labels are the vendor's session dates. Keep the local day when
+    # stripping a timezone, and deduplicate before the common cache writer.
+    labels = pd.to_datetime(frame.index)
+    frame = frame.copy()
+    frame.index = labels.tz_localize(None).normalize()
+    frame = frame[~frame.index.duplicated(keep="last")].sort_index()
     series = pd.to_numeric(frame["Close"], errors="coerce").dropna()
     if len(series) == 0:
         raise RuntimeError(f"yfinance Close all missing: {ticker}")
@@ -76,11 +83,9 @@ def _download(ticker: str, auto_adjust: bool) -> pd.Series:
     # Drop unclosed bars (criterion: last_closed_bar_date). All yfinance sources
     # filter at this single entry point, so the cache only ever holds closed data.
     index = pd.to_datetime(series.index)
-    if index.tz is not None:
-        index = index.tz_localize(None)
-    # keep is a boolean ndarray (return type of a DatetimeIndex comparison), used
-    # directly as a mask
-    keep = (index.normalize() <= last_closed_bar_date()).astype(bool)
+    # Yahoo can stamp a live Sunday quote with Sunday's date, even after
+    # 17:15 ET. None of these instruments has a weekend daily close.
+    keep = (index.normalize() <= last_closed_bar_date()) & (index.dayofweek < 5)
     dropped = int((~keep).sum())
     if dropped:
         record(
@@ -92,17 +97,29 @@ def _download(ticker: str, auto_adjust: bool) -> pd.Series:
         series = series[keep]
     if len(series) == 0:
         raise RuntimeError(f"yfinance all bars unclosed: {ticker}")
+    if with_bounds:
+        result = series.rename(ticker).to_frame()
+        for field in ("High", "Low"):
+            if field in frame:
+                result[field] = pd.to_numeric(frame.loc[result.index, field], errors="coerce")
+        return result
     return series.rename(ticker)
 
 
-def fetch_fx_closes() -> dict[str, pd.Series]:
+def fetch_fx_closes(*, flags=None) -> dict[str, pd.Series]:
     """USD/XXX close levels for the six pairs."""
     closes: dict[str, pd.Series] = {}
     for ticker, (pair, invert) in FX_TICKERS.items():
-        series = get_series(ticker, lambda t=ticker: _download(t, auto_adjust=False))
+        frame = get_frame(ticker, lambda t=ticker: _download(t, auto_adjust=False, with_bounds=True))
+        # Legacy caches contain just the first column. Apply the same session
+        # boundary on fallback so a weekend quote cannot re-enter through disk.
+        frame = frame[(frame.index.dayofweek < 5) & (frame.index <= last_closed_bar_date())]
+        series = frame.iloc[:, 0].dropna()
         if invert:
             series = 1.0 / series
         closes[pair] = series.rename(pair)
+        if flags is not None:
+            flags[pair] = quote_flags(pair, closes[pair], frame)
 
     for pair, series in closes.items():
         low, high = DIRECTION_RANGES[pair]

@@ -31,11 +31,13 @@ import statsmodels.api as sm
 from .config import (
     CROSS_PAIR_Z_THRESHOLD,
     EXTRA_FACTORS,
+    FX_REVIEW_THRESHOLD,
     HEALTH_PERSIST_DAYS,
     HEALTH_QUANTILE,
     HEALTH_QUANTILE_WINDOW,
     HEALTH_R2_HIGH,
     HEALTH_R2_LOW,
+    MAX_STALE_BDAYS,
     baseline_factors,
 )
 from .data.base import record
@@ -218,6 +220,30 @@ def check_commodity_incremental(pair: str, panel: pd.DataFrame) -> dict | None:
     }
 
 
+def check_live_fallbacks(entries, fx_dates, *, today=None):
+    """A stale fallback must not enter a new live contract as a normal close.
+
+    The panel's carry limit already drops old inputs from a join. Detect an
+    expired fallback before that join could truncate the series silently. The
+    reference includes today in case all six FX caches have stopped advancing.
+    """
+    reference = max(pd.Timestamp(today or pd.Timestamp.now()).date(), fx_dates.max().date())
+    findings = []
+    for entry in entries:
+        if entry.get("event") not in {"fallback_cache", "fallback_user"}:
+            continue
+        name = entry["series"]
+        if name == "BAA10Y":  # retained for historical diagnostics only
+            continue
+        last = pd.Timestamp(entry["last"]).date()
+        age = int(np.busday_count(last, reference))
+        if age > MAX_STALE_BDAYS:
+            raise RuntimeError(f"expired fallback for {name} through {last}, {age} business days old")
+        findings.append({"check": "fallback_input", "pair": name, "age_bdays": age,
+                         "through": str(last), "mode": "live"})
+    return findings
+
+
 def run_health_checks(
     r2_panel: pd.DataFrame, panels: dict[str, pd.DataFrame], mode: str, as_of=None
 ) -> tuple[list[dict], list[dict]]:
@@ -233,7 +259,7 @@ def run_health_checks(
     """
     summary = evaluate(r2_panel, mode, as_of)
     current = (
-        summary
+        list(summary)
         if mode == "live"
         else evaluate(r2_panel, "live", as_of=as_of or (
             r2_panel.index[-1] if len(r2_panel) else None
@@ -244,6 +270,12 @@ def run_health_checks(
     # line of defense against tautological leakage. Both are "current state", so they
     # go into both summary and current.
     for pair, panel in panels.items():
+        latest = panel["y"].dropna()
+        if len(latest) and abs(latest.iloc[-1]) >= FX_REVIEW_THRESHOLD:
+            finding = {"check": "extreme_fx_return", "pair": pair, "mode": mode,
+                       "date": str(latest.index[-1].date()), "log_bp": float(latest.iloc[-1]*1e4)}
+            summary.append(finding)
+            current.append(finding)
         for finding in (
             check_commodity_incremental(pair, panel),
             check_absolute_ceiling(pair, panel),

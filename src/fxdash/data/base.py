@@ -163,7 +163,7 @@ def get_series(name: str, fetcher, user_loader=None) -> pd.Series:
 def _normalise(obj) -> pd.DataFrame:
     """Normalise to a date-ascending DataFrame without duplicates or all-NaN rows."""
     frame = obj.to_frame() if isinstance(obj, pd.Series) else pd.DataFrame(obj)
-    frame.index = pd.to_datetime(frame.index).normalize()
+    frame.index = pd.to_datetime(frame.index).tz_localize(None).normalize()
     frame.index.name = "date"
     frame = frame[~frame.index.isna()]
     frame = frame[~frame.index.duplicated(keep="last")].sort_index()

@@ -13,6 +13,7 @@ import fxdash.web.app as web_app
 
 STATIC = pathlib.Path(web_app.STATIC_DIR)
 OWN_FILES = ["index.html", "app.js", "charts.js", "i18n.js", "methodology.js",
+             "timing.js", "comparison.js", "markets.css",
              "methodology-figures.js", "research.js", "presentation.js", "context.js", "briefing-board.js", "briefing-audio.js", "pair-news.js", "style.css", "workspace.css", "workspace.js"]
 
 # a URL-bearing attribute, import, fetch or assignment whose value starts with "/"

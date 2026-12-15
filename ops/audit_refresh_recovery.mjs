@@ -94,12 +94,17 @@ try{
       await page.waitForFunction(()=>document.querySelector('#runtime-status details')?.dataset.runtimeTone==='red'
         &&document.querySelector('#pulse')?.dataset.state==='red'&&document.querySelector('#tape').hidden);
       await frame(page);const failed=await snapshot(page);
+      if(!before){
+        assert.equal(await page.locator('#session.quote-offline:visible').count(),1);
+        assert.ok((await page.locator('#session').innerText()).includes('2026-10-02'));
+      }
       await page.screenshot({path:path.join(out,`all-failed-${lang}-${width}.png`),fullPage:true});
       phase='recovered';await tick(page);
       await page.waitForFunction(()=>document.querySelector('#runtime-status details')?.dataset.runtimeTone==='green'
         &&document.querySelector('#pulse')?.dataset.state==='green'&&!document.querySelector('#tape').hidden
         &&document.querySelector('#tape').textContent.includes('2.3330'));
       await frame(page);const recovered=await snapshot(page);
+      assert.equal(await page.locator('#session.quote-offline').count(),0);
       phase='ticker_only_failed';await tick(page);
       await page.waitForFunction(()=>document.querySelector('#tape').hidden);await frame(page);
       const tickerFailed=await snapshot(page);
@@ -138,14 +143,20 @@ try{
       });
       await page.goto(base+'/#/news');await first.started;
       await page.evaluate(()=>location.hash='#/attribution');
-      await page.waitForFunction(()=>document.querySelector('#view').textContent.includes('503 /meta'));
+      if(before)await page.waitForFunction(()=>document.querySelector('#view').textContent.includes('503 /meta'));
+      else {
+        // A retriable error must not expose an internal endpoint.
+        await page.locator('#view .view-error [data-view-retry]').waitFor();
+        assert.ok(!(await page.locator('#view').innerText()).includes('/meta'));
+      }
       const failed=await snapshot(page);first.release();
       await page.waitForFunction(()=>typeof window.__fxRefreshRecoveryTick==='function');
       await page.evaluate(()=>location.hash='#/news');await page.locator('.driver-context').waitFor({state:'attached'});
       await frame(page);const recovered=await snapshot(page);
       await page.screenshot({path:path.join(out,`meta-recovered-${lang}-${width}.png`),fullPage:true});
       assert.ok(calls>=3);assert.deepEqual(recovered.unhandled,[]);
-      results.push({scenario:'meta_retry',lang,width,calls,failed,recovered,retries_and_recovers:calls>=3&&!recovered.view_text.includes('503 /meta')});
+      assert.equal(await page.locator('.view-error').count(),0);
+      results.push({scenario:'meta_retry',lang,width,calls,failed,recovered,retries_and_recovers:calls>=3&&recovered.health.length>0});
       await context.close();
     }
     for(const failureKind of ['http_503','network','invalid_json']){
@@ -167,17 +178,17 @@ try{
       // request, and rejection must leave later navigation able to try again.
       await page.evaluate(()=>{location.hash='#/attribution';});await frame(page);
       assert.equal(calls,1,'Build lookup must use a single in-flight request');
-      initialLookup.release();await page.locator('#view code').waitFor({state:'attached'});
+      initialLookup.release();await page.locator(before?'#view code':'#view .view-error').waitFor({state:'attached'});
       await page.waitForFunction(()=>typeof window.__fxRefreshRecoveryTick==='function');
       const failed=await snapshot(page);
       if(!before){
         assert.equal(await page.locator('[data-build-retry]').count(),1);
-        assert.ok(failed.view_text.includes(lang==='zh'?'可以重试':'You can retry'));
+        assert.ok(failed.view_text.includes(lang==='zh'?'请重试':'Please retry'));
         // The retry button is a bounded user action, not an automatic loop.
         const callsBeforeRetry=calls;
         await page.locator('[data-build-retry]').click();
-        await page.waitForFunction(()=>document.querySelector('#view code')?.textContent.includes('temporarily unavailable')
-          ||document.querySelector('#view code')?.textContent.includes('暂不可用'));
+        await page.waitForFunction(()=>document.querySelector('#view:not([aria-busy]) .view-error')?.textContent.includes('temporarily unavailable')
+          ||document.querySelector('#view:not([aria-busy]) .view-error')?.textContent.includes('暂不可用'));
         await frame(page);
         assert.ok(calls>callsBeforeRetry);
       }

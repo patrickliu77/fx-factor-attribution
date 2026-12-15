@@ -83,8 +83,10 @@ def test_methodology_describes_saved_delivery_without_changing_model_roles(lang)
         assert old not in html
     ids = re.findall(r'\bid="([^"]+)"', html)
     assert len(ids) == len(set(ids))
-    # Long operational explanations remain folded on initial render.
-    assert len(re.findall(r'<details class="method__detail">', html)) == 4
+    # The lag design joins the four existing folded explanations.
+    assert len(re.findall(r'<details class="method__detail">', html)) == 5
+    assert 'href="#/checks"' in html and r"\widehat\gamma" in html
+    assert ("paired" if lang == "en" else "多重比较") in html.lower()
     assert "<iframe" not in html and "<audio" not in html
     assert r"\beta" in html and r"\lambda" in html
     assert ("inbox receipt" if lang == "en" else "收件箱") in html

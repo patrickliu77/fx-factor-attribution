@@ -71,10 +71,11 @@ try {
             const theme = page.locator('#themebtn');
             if (await theme.count()) {
               await theme.click();
-              await page.locator('.pairnews [data-day-analysis][aria-expanded="true"]').waitFor();
+              // During a theme change the old panel remains interactive until the new view commits.
+              await page.locator('#view:not([aria-busy]) .pairnews [data-day-analysis][aria-expanded="true"]').waitFor();
               await page.screenshot({path:path.join(out,`jpy-theme-${lang}-${width}.png`)});
               await theme.click();
-              await page.locator('.pairnews [data-day-analysis][aria-expanded="true"]').waitFor();
+              await page.locator('#view:not([aria-busy]) .pairnews [data-day-analysis][aria-expanded="true"]').waitFor();
               // Theme changes intentionally redraw charts; update the reference.
               await page.waitForFunction(() => document.querySelectorAll('[data-chart][_echarts_instance_]').length===6);
               await page.evaluate(() => {

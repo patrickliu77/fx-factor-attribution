@@ -75,6 +75,7 @@ def request_set(meta: dict) -> list[str]:
         "/market/ticker",
         "/narrative/status",
         "/briefing/operations",
+        "/research/timing",
         "/news",
         "/overview" + canonical,
         "/narrative/daily" + canonical,

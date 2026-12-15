@@ -1,6 +1,4 @@
 /* Small refinements to the original dashboard, without a separate visual shell. */
-:root { color-scheme: dark; --dim: #8a8fa8; --chart-axis: #8a8fa8; }
-:root[data-theme="light"] { color-scheme: light; --dim: #5f6484; --chart-axis: #5f6484; --up: #0c764f; }
 [hidden] { display: none !important; }
 button, select, input { font-family: inherit; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
@@ -34,15 +32,10 @@ button, select, input { font-family: inherit; }
 .card__news { font-size: 12px; }
 .card__basis, .card__fit { font: 12px/18px var(--mono); color: var(--mute); }
 .card__attribution {
-  --meter-systematic: #9288b6;
-  --meter-exogenous: #7197b6;
-  --meter-residual: #a0ac7c;
+  --meter-systematic: var(--sys);
+  --meter-exogenous: var(--exo);
+  --meter-residual: var(--res);
   gap: 8px;
-}
-:root[data-theme="light"] .card__attribution {
-  --meter-systematic: #796b9b;
-  --meter-exogenous: #567d9e;
-  --meter-residual: #7b865b;
 }
 .card__attribution .meter {
   height: 12px;

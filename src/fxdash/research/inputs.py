@@ -11,7 +11,8 @@ import pandas as pd
 
 from .. import config
 from ..data.alignment import USD_CLOSE, align_to_index, offset_for
-from ..data.panel import RawData, _fx_return_panel
+from ..data.panel import RawData
+from ..data.fx_quality import apply_quality, fx_sessions, quote_flags
 from ..factors.build import build_pair_panel
 
 SCHEMA = "attribution-research-inputs-1"
@@ -72,10 +73,13 @@ def load_raw_offline(repo, end):
     if hy.empty or end > hy.index[-1] or end >= pd.Timestamp(config.HY_OAS_SPLICE_DATE):
         raise ValueError("No offline HY OAS tail for requested end; choose a date within the user archive, before the splice.")
     hy = hy.loc[:end]
-    fx = {}
+    fx, flags = {}, {}
     for ticker, (pair, invert) in config.FX_TICKERS.items():
-        price = series(ticker)
+        bars = reader.frame(f"data/cache/{ticker.replace('=', '_')}.parquet").loc[:end]
+        bars = bars[bars.index.dayofweek < 5]
+        price = pd.to_numeric(bars.iloc[:, 0], errors="coerce").dropna()
         price = (1 / price if invert else price).rename(pair)
+        flags[pair] = quote_flags(pair, price, bars)
         lo, hi = config.DIRECTION_RANGES[pair]
         if not lo <= price.median() <= hi:
             raise ValueError(f"FX quote direction check failed: {pair}")
@@ -93,12 +97,12 @@ def load_raw_offline(repo, end):
             frame[column] = frame[column].fillna(0).astype(bool) if column in frame else False
         foreign[pair] = frame
     raw = RawData(
-        fx_levels=fx, fx_returns=_fx_return_panel(fx), cmdty=commodities,
+        fx_levels=fx, fx_returns=pd.DataFrame(), cmdty=commodities,
         etfs={name: series(ticker + "_adj") for ticker, name in config.ETF_TICKERS.items()},
         us_yields={name: series(name) for name in sorted({v for pair in config.US_LEG.values() for v in pair})},
         vix=series("VIXCLS"), baa=series("BAA10Y"), foreign=foreign, hy_oas=hy,
     )
-    return raw, reader.sources
+    return apply_quality(raw, flags), reader.sources
 
 
 def prepare_panel(raw, pair):
@@ -109,7 +113,7 @@ def prepare_panel(raw, pair):
     alternative = {"USDCAD": "BRENT", "USDNOK": "WTI"}.get(pair)
     if alternative:
         # Alignment must happen on the ORIGINAL FX index, before production dropna.
-        index = pd.DatetimeIndex(raw.fx_returns[pair].dropna().index)
+        index = fx_sessions(raw, pair)
         aligned, age = align_to_index(raw.cmdty[alternative], index, offset_for(pair, USD_CLOSE))
         frame[alternative] = np.log(aligned.where(aligned > 0)).diff().reindex(frame.index)
         frame[f"stale::{alternative}"] = age.reindex(frame.index).gt(0)

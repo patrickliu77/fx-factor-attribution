@@ -68,15 +68,18 @@ def align_to_index(
         empty = pd.Series(np.nan, index=index)
         return empty, pd.Series(0, index=index, dtype="int64")
 
-    on_index = clean.reindex(index)
-    observed = on_index.notna()
-    filled = on_index.ffill(limit=max_stale)
-
-    # trading days elapsed since the last real observation
-    position = pd.Series(np.arange(len(index)), index=index)
-    last_observed = position.where(observed).ffill()
-    age = (position - last_observed).where(filled.notna())
-    age = age.fillna(0).astype("int64")
+    # An observation between FX sessions must remain eligible on the next
+    # session. Reindexing to FX dates before carrying erased such releases.
+    clean = clean.sort_index()
+    clean = clean[~clean.index.duplicated(keep="last")]
+    filled = clean.reindex(index, method="ffill")
+    stamps = pd.Series(clean.index, index=clean.index).reindex(index, method="ffill")
+    # Count only target sessions strictly after the actual print. Do not
+    # import a stale observation from before the start of the target history.
+    age = pd.Series(np.arange(1, len(index)+1) - index.searchsorted(stamps, side="right"), index=index)
+    if len(index):
+        filled = filled.where((stamps >= index[0]) & (age <= max_stale))
+    age = age.where(filled.notna(), 0).astype("int64")
 
     if offset:
         filled = filled.shift(offset)
@@ -89,7 +92,11 @@ def align_break_flags(
 ) -> pd.Series:
     """Map break flags onto FX trading days. Diffs on break days carry no economic
     meaning and must be blanked."""
-    mapped = flags.reindex(index).fillna(False).astype(bool)
+    mapped = pd.Series(False, index=index)
+    if len(index):
+        events = flags.index[flags.fillna(False).astype(bool)]
+        positions = index.searchsorted(events[events >= index[0]])
+        mapped.iloc[positions[positions < len(index)]] = True
     if offset:
         mapped = mapped.shift(offset, fill_value=False).astype(bool)
     return mapped

@@ -22,9 +22,52 @@ recovery and the live checks still required.
 
 The analysis covers completed trading days. Attribution dates, news observation
 times and publication dates are kept separate. See the
-[September 14 release notes](docs/RELEASE_20260914.md) for the latest changes and
-remaining delivery checks. Production model choices are unchanged; the
-[offline research findings](docs/RESEARCH_FINDINGS_20260908.md) explain why.
+[September 14 delivery notes](docs/RELEASE_20260914.md) for earlier operational
+checks, the [timing study](docs/TIMING_DESIGN.md) for the December model review
+and the [Chinese interview notes](docs/INTERVIEW_CN.md) for a worked example.
+The [offline research findings](docs/RESEARCH_FINDINGS_20260908.md) cover model
+selection. The production estimators and the historical attribution convention
+are unchanged. Local changes appear on a public site only after a separate release.
+
+## Exploring the local dashboard
+
+Open `#/fx` to compare the six USD quotes from a common starting close of 100.
+Select a row to emphasise one pair. The headline percentages describe simple
+price changes over the selected range. The attribution cards retain signed
+daily log returns in basis points. Each pair page has a 252-observation timeline,
+including provisional status and carried quotes for the selected date.
+
+Open `#/checks` to compare the aligned 126-observation OLS fit with extra lags,
+restricted factor sets, an intercept adjustment, bounded peer moves or a
+two-clock blend. Select a period and a pair for the paired RMSE comparison and
+last matched attribution. CSV exports include both sample dates and error units.
+This is a reconstruction study on one vintage of realised market inputs. Rolling
+the training cutoff forward does not make revised data available in real time.
+
+Full runs with reports enabled automatically refresh `outputs/diagnostics/timing.json`.
+The API checks the input hash, model revision, contract date, checksum and
+contribution sums. A missing or incompatible study leaves attribution available.
+On full live runs, an expired fallback input stops the write before model fitting.
+Recent fallbacks and extreme FX closes are reported for review.
+
+To rebuild only the optional study from the latest archived inputs, run the
+following from the project root in PowerShell. The last two commands write to
+new destinations for offline experiments and refuse to overwrite earlier results.
+
+```powershell
+$env:PYTHONPATH = "src"
+$env:OPENBLAS_NUM_THREADS = "1"
+.\.venv\Scripts\python.exe -m fxdash.research.timing
+.\.venv\Scripts\python.exe -m fxdash.research.timing --window 252 --out outputs/research/replay252
+.\.venv\Scripts\python.exe -m fxdash.research.timing_sensitivity --out outputs/research/sensitivity.json
+```
+
+The sensitivity command measures lag-only shrinkage, the effect of excluding
+two NOK observations from other dollar baskets and the robustness of the
+close-time result. Neither replay mode advances the USD/MXN forward comparison.
+The forward ledger is local to `outputs/diagnostics/mxn_forward/`. Preserve it
+when migrating a machine. Run `node ops/audit_timing.mjs http://127.0.0.1:8321 outputs/research/browser`
+with Playwright available to exercise the charts, matched scores and CSV export.
 
 ## How it works
 
@@ -92,9 +135,11 @@ The monitoring baskets use the full panel; single-pair attribution excludes the
 target. Principal-component ranks carry no automatic economic names. Ridge
 handles coefficient shrinkage and post-Lasso handles factor selection.
 
-The current calculation revision is `2026-09-04.fold-local-cv-pca`. It corrects
-validation-fold preprocessing and applies correlation-PCA loadings to standardised
-returns. Contract and PCA files carry version `1.1.1`; their fields are unchanged.
+Calculation revision `2026-12-14.fx-quality-asof` screens suspect FX closes
+before building returns and peer baskets. It also preserves external releases
+between FX sessions. Contract and PCA field layouts remain at `1.1.1`.
+See [quote checks and migration](docs/FX_QUALITY.md) before running a live
+increment against data produced by an earlier revision.
 
 These are statistical return decompositions. A contribution describes the fitted
 association with an observed factor move; it does not establish an event's causal

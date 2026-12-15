@@ -193,7 +193,10 @@ def supervise(repo, output_dir, *, executable=None, runner=subprocess.run, clock
             previous_success = stamp(previous_pulse.get('last_live_success')) if isinstance(previous_pulse, dict) else None
             if previous.get('mode') == 'live' and previous_success:
                 atomic_json(root/'last_success.json', previous)
+            # Repeated small rolling regressions run faster with a single BLAS
+            # thread. Scope the limits to the calculation child process.
             env = dict(os.environ, PYTHONPATH=str(repo/'src'), PYTHONUNBUFFERED='1',
+                       OPENBLAS_NUM_THREADS='1', OMP_NUM_THREADS='1', MKL_NUM_THREADS='1',
                        PYTHONIOENCODING='utf-8', PYTHONFAULTHANDLER='1')
             if source == 'scheduled_task':
                 from .scheduled_environment import refresh

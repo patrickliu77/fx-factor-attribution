@@ -44,7 +44,8 @@ try {
         await page.locator(`[data-ctl="window"] [data-v="${w}"]`).click();
         await page.locator(`[data-ctl="model"] [data-v="${model}"]`).click();
         await page.locator(`[data-days="${d}"]`).click();
-        await page.locator('.attrrow').first().waitFor();
+        // The previous rows stay visible while a new selection is loading.
+        await page.locator('#view:not([aria-busy]) .attrrow').first().waitFor();
         assert.equal(await page.locator('.attrrow').count(),6);
         const displayed = await page.locator('.attrrow').evaluateAll(rows=>rows.map(r=>({
           pair:r.querySelector('.name a').hash.split('/').at(-1),

@@ -1,88 +1,74 @@
-/* FX Dashboard visual layer.
-   Two typefaces: Outfit carries headings and body text, IBM Plex Mono carries every number.
-   Square corners throughout, no border-radius (dots excepted, those are a shape and
-   not a rounded corner).
-   Copy uses no dashes and no "·". The palette has no orange. */
-
+/* Shared theme for market prices, attribution and research. */
 :root {
-  --ink: #0b0e1a;
-  --panel: #12152a;
-  --raise: #171b32;
-  --line: rgba(255, 255, 255, 0.08);
-  --line-2: rgba(255, 255, 255, 0.12);
-  --line-3: rgba(255, 255, 255, 0.14);
-  --hover: rgba(255, 255, 255, 0.025);
-
-  --text: #e6e8f2;
-  --text-2: #c9ccdc;
-  --text-3: #b8bcd0;
-  --mute: #8a8fa8;
-  --dim: #5c6079;
-
-  --accent: #a394ff;
-  --accent-soft: rgba(163, 148, 255, 0.18);
-  --accent-wash: rgba(163, 148, 255, 0.06);
-  --accent-line: rgba(163, 148, 255, 0.35);
-
-  /* The three semantic colours, consistent across pages */
-  --sys: #8b6cff;
-  --exo: #3b9eff;
-  --res: #c8f542;
-  /* Attribution's four buckets: purple (carried over from systematic), blue, cyan,
-     green; the residual stays lime green */
-  --b-systematic: #8b6cff;
-  --b-rates: #5fa8ff;
-  --b-risk: #5ad4e6;
-  --b-commodities: #4cd39a;
-  --b-residual: #c8f542;
-
-  --up: #4cd39a;
-  --down: #f0647a;
-
-  --chart-grid: rgba(255, 255, 255, 0.06);
-  --chart-axis: #5c6079;
-
-  --display: "Outfit", "Segoe UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+  color-scheme: dark;
+  --ink: #101718;
+  --panel: #172123;
+  --raise: #202e30;
+  --line: #2a393b;
+  --line-2: #36484a;
+  --line-3: #506366;
+  --hover: #1e2d2f;
+  --text: #f2f6f6;
+  --text-2: #d7e2e1;
+  --text-3: #bacacb;
+  --mute: #9daeb0;
+  --dim: #93a7a9;
+  --accent: #68d7bf;
+  --sys: #67cbb9;
+  --exo: #89ade8;
+  --res: #e8b075;
+  --b-systematic: var(--sys);
+  --b-rates: var(--exo);
+  --b-risk: #b3a1e6;
+  --b-commodities: #9ec276;
+  --b-residual: var(--res);
+  --up: #51c9aa;
+  --down: #fc8e88;
+  --chart-grid: #2c3c3e;
+  --chart-axis: var(--dim);
+  --USDEUR: #99b4ff;
+  --USDJPY: #e7be69;
+  --USDCAD: #f49585;
+  --USDNOK: #c9a0ee;
+  --USDAUD: #61cfac;
+  --USDMXN: #68c6e4;
+  --accent-soft: color-mix(in srgb, var(--accent) 13%, transparent);
+  --accent-wash: color-mix(in srgb, var(--accent) 6%, transparent);
+  --accent-line: color-mix(in srgb, var(--accent) 45%, transparent);
+  --display: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
   --mono: "IBM Plex Mono", Consolas, "Microsoft YaHei", "PingFang SC", ui-monospace, monospace;
-
-  --page: 1600px;
-  --gut: 48px;
+  --page: 1512px;
+  --gut: clamp(24px, 4vw, 64px);
 }
-
 :root[data-theme="light"] {
-  --ink: #f7f7fb;
+  color-scheme: light;
+  --ink: #f5f6f4;
   --panel: #ffffff;
-  --raise: #f1f1f8;
-  --line: rgba(20, 22, 48, 0.10);
-  --line-2: rgba(20, 22, 48, 0.16);
-  --line-3: rgba(20, 22, 48, 0.20);
-  --hover: rgba(20, 22, 48, 0.03);
-
-  --text: #14162e;
-  --text-2: #33365a;
-  --text-3: #474b70;
-  --mute: #5f6484;
-  --dim: #8a8fa8;
-
-  --accent: #6247d6;
-  --accent-soft: rgba(98, 71, 214, 0.14);
-  --accent-wash: rgba(98, 71, 214, 0.06);
-  --accent-line: rgba(98, 71, 214, 0.35);
-
-  --sys: #6247d6;
-  --exo: #1479c9;
-  --res: #7f9c07;
-  --b-systematic: #6247d6;
-  --b-rates: #1479c9;
-  --b-risk: #0e93a8;
-  --b-commodities: #0f9463;
-  --b-residual: #7f9c07;
-
-  --up: #0f9463;
-  --down: #cf2a45;
-
-  --chart-grid: rgba(20, 22, 48, 0.08);
-  --chart-axis: #8a8fa8;
+  --raise: #eff3f1;
+  --line: #dee5e2;
+  --line-2: #d1dbd7;
+  --line-3: #bacac4;
+  --hover: #f2f6f5;
+  --text: #13282b;
+  --text-2: #293e41;
+  --text-3: #41575b;
+  --mute: #556b6d;
+  --dim: #607376;
+  --accent: #00685d;
+  --sys: #00776a;
+  --exo: #4169a0;
+  --res: #9f581f;
+  --b-risk: #8c679f;
+  --b-commodities: #6a843e;
+  --up: #00705a;
+  --down: #b13e34;
+  --chart-grid: #e5eae8;
+  --USDEUR: #305da2;
+  --USDJPY: #bd821e;
+  --USDCAD: #cd5744;
+  --USDNOK: #8660a4;
+  --USDAUD: #00846e;
+  --USDMXN: #268cb2;
 }
 
 * { box-sizing: border-box; }
@@ -103,7 +89,8 @@ a { color: inherit; text-decoration: none; }
 .top { position: sticky; top: 0; z-index: 50; background: var(--ink); }
 
 .tape {
-  height: 48px;
+  --tape-height: 34px;
+  height: var(--tape-height);
   background: var(--panel);
   border-bottom: 1px solid var(--line);
   overflow: hidden;
@@ -117,15 +104,19 @@ a { color: inherit; text-decoration: none; }
 @keyframes tape-run { from { transform: translateX(0); } to { transform: translateX(-50%); } }
 .tape__lane { display: flex; }
 .tape__item {
-  display: inline-flex; align-items: center; gap: 10px;
-  height: 47px; padding: 0 22px;
+  display: inline-flex; align-items: center; gap: 8px;
+  height: calc(var(--tape-height) - 1px); padding: 0 16px;
   border-right: 1px solid var(--line);
   white-space: nowrap;
   font-family: var(--mono);
 }
-.tape__name { font-size: 12px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--mute); }
-.tape__px { font-size: 14px; font-variant-numeric: tabular-nums; color: var(--text); }
-.tape__chg { font-size: 13px; font-variant-numeric: tabular-nums; }
+.tape__name { font-size: 11px; letter-spacing: .035em; text-transform: uppercase; color: var(--mute); }
+.tape__px { font-size: 13px; font-variant-numeric: tabular-nums; color: var(--text); }
+.tape__chg { font-size: 12px; font-variant-numeric: tabular-nums; }
+@media(max-width:760px) {
+  .tape { --tape-height: 30px; }
+  .tape__item { padding: 0 12px; }
+}
 
 .masthead {
   display: flex; align-items: center; gap: 40px;

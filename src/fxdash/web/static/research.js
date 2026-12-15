@@ -13,11 +13,25 @@ export function researchHtml(data, label, controls, comparison = null) {
   const last = data.dates.length - 1;
   const panel = (key,title,note) => `<section class="research-panel"><h2 class="sec">${title}</h2><p class="stack-note">${note}</p><div class="research-chart" data-research="${key}"></div></section>`;
   return `<article class="research">
-    <a class="card__research" href="#/attribution">← ${copy('Attribution','归因')}</a>
+    <div class="between"><a class="card__research" href="#/attribution">← ${copy('Attribution','归因')}</a>
+      <a class="study-link" href="#/checks">${copy("Test the lag assumptions","检验滞后假设")} ↗</a></div>
     <header class="headrow"><div><h1 class="page">${esc(label)}</h1><p class="lede">${copy('Factor contributions and sensitivity','因子贡献与敏感度')}</p></div>${controls}</header>
     <p class="stack-note">${esc(data.dates[0])} ${copy('to','至')} ${esc(data.dates[last])}, ${data.dates.length} ${copy('trading observations. Saved results for the selected model and training window.','个交易观测。以下展示所选模型与训练窗口的已保存结果。')}</p>
-    <div class="research-facts"><span>${copy('Latest return','最新收益')} <b>${bp(data.y[last])} bp</b></span><span>${copy('Residual','残差')} <b>${bp(data.residual[last])} bp</b></span>${data.provisional[last] ? `<span class="tag">${copy('PROVISIONAL','待确认')}</span>` : ''}</div>
-    ${panel('contribution',copy('Latest daily contributions','最新单日贡献'),copy('Individual factor contributions retain their signs. Residual is shown separately.','各因子保留贡献的正负号，残差单独列出。'))}
+    <section class="research-panel daily-history">
+      <header><h2 class="sec">${copy('Daily contributions','单日贡献')}</h2>
+        <div class="history-nav">
+          <button type="button" data-step="-1" aria-label="${copy('Previous close','上一交易日')}">←</button>
+          <select id="history-date" aria-label="${copy('Observation date','观测日期')}">${
+            data.dates.map((d,i)=>`<option value="${i}" ${last===i?'selected':''}>${esc(d)}</option>`).reverse().join('')}</select>
+          <button type="button" data-step="1" aria-label="${copy('Next close','下一交易日')}">→</button>
+          <button type="button" data-step="end">${copy('Latest','最新')}</button>
+        </div>
+      </header>
+      ${returnTimeline(data)}
+      <div class="research-facts" aria-live="polite"></div>
+      <div class="research-chart" data-research="contribution"></div>
+      <p class="stack-note history-source"></p>
+    </section>
     ${comparisonHtml(comparison, data.pair)}
     <section class="research-panel"><div class="between"><h2 class="sec">${copy('Sensitivity through time','敏感度如何变化')}</h2><label class="research-select">${copy('Factor','因子')} <select id="beta-factor">${data.factors.map(f=>`<option value="${esc(f)}">${esc(f)} (${unit(f)})</option>`).join('')}</select></label></div>
     <p class="stack-note">${copy('Original coefficient β: log FX return per one factor unit. Units differ across factors, so coefficient sizes cannot be compared directly. Each estimate uses a window ending on the preceding observation.','原量纲系数 β：因子每变动一个单位所对应的汇率对数收益。各因子单位不同，系数大小不能直接横向比较。每次估计的窗口截至前一个观测。')}</p><div class="research-chart" data-research="beta"></div></section>
@@ -48,8 +62,60 @@ function comparisonHtml(report, pair) {
     </details></section>`;
 }
 
-export function researchOptions(data, factor) {
-  const C = tokens(), last = data.dates.length - 1;
+function returnTimeline(data) {
+  const n = data.dates.length;
+  const max = Math.max(1e-8,...data.y.filter(Number.isFinite).map(Math.abs));
+  const step = 1000/Math.max(1,n-1);
+  const bars = data.y.map((v,i) => {
+    if (!Number.isFinite(v)) return '';
+    const size = 26*Math.abs(v)/max;
+    return `<rect x="${i*step-step*.35}" y="${v>0?27-size:27}" width="${step*.7}" height="${size}"
+      fill="var(--${v>0?'up':'down'})"/>`;
+  }).join('');
+  return `<div class="history-timeline">
+    <div class="history-track">
+      <svg viewBox="0 0 1000 54" preserveAspectRatio="none" aria-hidden="true">
+        <path d="M0 27H1000" stroke="var(--line-2)"/>${bars}
+      </svg>
+      <input id="history-range" type="range" min="0" max="${n-1}" value="${n-1}" aria-label="${copy('Browse closes','浏览交易日')}">
+    </div>
+    <div class="between"><span>${esc(data.dates[0])}</span>
+      <span>${copy('Daily log return','单日对数收益')}</span><span>${esc(data.dates[n-1])}</span></div>
+  </div>`;
+}
+
+export function bindHistory(view, data, start, onChange) {
+  const box = view.querySelector('.daily-history');
+  const slider = box.querySelector('#history-range'), date = box.querySelector('#history-date');
+  const last = data.dates.length-1;
+  const show = i => {
+    i = Math.max(0,Math.min(last,i));
+    slider.value = date.value = String(i);
+    slider.setAttribute('aria-valuetext',data.dates[i]);
+    for (const b of box.querySelectorAll('[data-step]')) {
+      b.disabled = b.dataset.step === '-1' ? i===0 : i===last;
+    }
+    const rows = [[copy('Return','收益'),data.y[i]],[copy('Dollar & carry','美元与套息'),data.systematic[i]],
+      [copy('External','外部因子'),data.exogenous[i]],[copy('Residual','残差'),data.residual[i]]];
+    box.querySelector('.research-facts').innerHTML = rows.map(([name,value]) =>
+      `<span>${name} <b>${bp(value)} bp</b></span>`).join('') +
+      (data.provisional[i] ? `<span class="tag">${copy('PROVISIONAL','待确认')}</span>` : '');
+    const flags = data.stale_events?.find(e=>e.date===data.dates[i])?.flags || [];
+    const note = copy('Return = dollar and carry + external factors + residual. The residual includes the fitted intercept.',
+      '收益 = 美元与套息 + 外部因子 + 残差。残差含拟合截距。');
+    box.querySelector('.history-source').textContent = note + (flags.length ?
+      ' ' + copy('Carried quotes for ','沿用旧报价的项目有 ') + flags.join(', ') : '');
+  };
+  const update = i => { show(i); onChange(Number(slider.value)); };
+  slider.oninput = date.onchange = e => update(Number(e.target.value));
+  for (const b of box.querySelectorAll('[data-step]')) {
+    b.onclick = () => update(b.dataset.step==='end' ? last : Number(date.value)+Number(b.dataset.step));
+  }
+  show(start);
+}
+
+export function researchOptions(data, factor, last = data.dates.length - 1) {
+  const C = tokens();
   const base = {
     animation:false,
     textStyle:{color:C.text,fontFamily:C.mono},
@@ -63,11 +129,15 @@ export function researchOptions(data, factor) {
   const signed = data.factors.map(f=>({name:f,value:data.contributions[f][last]}));
   signed.push({name:copy('Residual','残差'),value:data.residual[last]});
   const options = {
-    contribution:{...base,dataZoom:[],grid:{left:132,right:30,top:16,bottom:30},
+    contribution:{...base,dataZoom:[],grid:{left:98,right:62,top:16,bottom:30},
       tooltip:{...base.tooltip,trigger:'item',formatter:p=>`${esc(p.name)}: ${p.value == null ? 'n/a' : Number(p.value).toFixed(1)} bp`},
-      xAxis:{...base.yAxis,type:'value',name:'bp',scale:false},
-      yAxis:{type:'category',data:signed.map(s=>s.name),inverse:true,axisLabel:{color:C.mute,fontSize:11},axisTick:{show:false},axisLine:{show:false}},
-      series:[{type:'bar',barMaxWidth:22,data:signed.map((s,i)=>({name:s.name,value:s.value==null?null:s.value*1e4,itemStyle:{color:i===signed.length-1?C.res:data.factor_groups.systematic.includes(s.name)?C.sys:C.exo}}))}]},
+      xAxis:{...base.yAxis,type:'value',name:'bp',scale:false,axisLabel:{hideOverlap:true,color:C.mute,fontSize:11}},
+      yAxis:['left','right'].map(position=>({type:'category',position,data:signed.map(s=>s.name),inverse:true,
+        axisLabel:{color:position==='left'?C.mute:C.text,fontSize:11,interval:0,
+          formatter:(name,i)=>position==='left'?name:bp(signed[i].value)},
+        axisTick:{show:false},axisLine:{show:false}})),
+      series:[{type:'bar',barMaxWidth:18,data:signed.map((s,i)=>({name:s.name,value:s.value==null?null:s.value*1e4,
+        itemStyle:{color:i===signed.length-1?C.res:data.factor_groups.systematic.includes(s.name)?C.sys:C.exo}}))}]},
     beta:{...base,series:[line(factor,data.betas[factor],C.accent)]},
     fit:{...base,legend:{top:0,textStyle:{color:C.mute}},grid:{...base.grid,top:40},series:[line(copy('Full model','全模型'),data.r2_full,C.sys),line(copy('External variables only','仅外部变量'),data.r2_exog,C.exo)]},
     residual:{...base,series:[{...line('z',data.residual_z,C.res),markLine:{silent:true,symbol:'none',lineStyle:{color:C.mute,type:'dashed'},data:[{yAxis:2},{yAxis:-2}]}}]},

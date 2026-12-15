@@ -187,6 +187,32 @@ def test_backfill_summary_never_drives_status_colour():
     assert current == []
 
 
+def test_extreme_fx_event_is_recorded_once(synthetic_raw):
+    frame = build_pair_panel("USDNOK", synthetic_raw)
+    frame.loc[frame.index[-1], "y"] = -.08
+    summary, current = run_health_checks(_panel(), {"USDNOK": frame}, "live")
+    for findings in (summary, current):
+        assert [f["check"] for f in findings].count("extreme_fx_return") == 1
+    assert frame.iloc[-1].y == -.08
+
+
+def test_live_fallback_guard_uses_existing_carry_limit():
+    import pytest
+    from fxdash.health import check_live_fallbacks
+
+    fx = pd.DatetimeIndex(["2026-12-11"])
+    data = [{"event": "fetch_online", "series": "DGS1", "last": "2026-12-10"},
+            {"event": "fallback_user", "series": "BAA10Y", "last": "2023-01-01"},
+            {"event": "fallback_cache", "series": "VIXCLS", "last": "2026-12-02",
+             "reason": "untrusted diagnostic text"}]
+    alerts = check_live_fallbacks(data, fx, today="2026-12-11")
+    assert len(alerts) == 1 and alerts[0]["age_bdays"] == 7 and "reason" not in alerts[0]
+    with pytest.raises(RuntimeError, match="expired fallback"):
+        check_live_fallbacks(data, fx, today="2026-12-14")
+    with pytest.raises(RuntimeError, match="expired fallback"):
+        check_live_fallbacks(data, pd.DatetimeIndex(["2026-12-14"]), today="2026-12-11")
+
+
 def test_thresholds_are_the_finalised_ones():
     # before changing these numbers, rerun the measured trigger frequencies
     # (SPEC_phase2 2.5 monitoring discipline)

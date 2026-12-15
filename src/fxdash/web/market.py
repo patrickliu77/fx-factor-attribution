@@ -31,6 +31,7 @@ import numpy as np
 import pandas as pd
 
 from ..config import CACHE_DIR, FX_TICKERS, PAIRS
+from ..data.fx_quality import quote_flags
 
 log = logging.getLogger(__name__)
 
@@ -181,7 +182,7 @@ class MarketData:
         self.session_date = None
 
         for ticker, (pair, invert) in FX_TICKERS.items():
-            series = self._read(ticker)
+            series = self._read(ticker, fx=(pair, invert))
             if series is None:
                 continue
             series = series[series > 0]
@@ -223,7 +224,7 @@ class MarketData:
             if quote is not None:
                 self.board.append(quote)
 
-    def _read(self, name: str):
+    def _read(self, name: str, fx=None):
         safe = name.replace("=", "_").replace("^", "").replace("/", "_")
         path = self.cache_dir / (safe + ".parquet")
         if not path.exists():
@@ -233,6 +234,14 @@ class MarketData:
             if frame.empty or not len(frame.columns):
                 return None
             series = _daily_index(frame.iloc[:, 0])
+            if fx:
+                pair, invert = fx
+                checks = pd.DataFrame({"close": series})
+                for field in ("High", "Low"):
+                    if field in frame:
+                        checks[field] = _daily_index(frame[field])
+                flags = quote_flags(pair, 1.0 / series if invert else series, checks)
+                series = series[~flags & (series.index.dayofweek < 5)]
         except Exception as exc:
             log.warning("market cache unreadable %s: %s", path.name, exc)
             return None

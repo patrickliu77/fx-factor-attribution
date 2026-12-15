@@ -120,6 +120,9 @@ FX_INTERNAL_FACTORS = ("DOLLAR_LOO", "CARRY_LOO")
 # goes missing instead of being carried forward (SPEC 2.5, AU 2Y 2013-05-20 to 08-30).
 MAX_STALE_BDAYS = 7
 
+# Inspection threshold for absolute log returns. An alert never edits the quote.
+FX_REVIEW_THRESHOLD = .08
+
 # Publication-lag sources: staleness on these legs means "not published yet", not "no
 # trading that day"; a real observation will arrive later, so rows computed from them
 # are provisional and, once official data lands, may and must be recomputed and
@@ -265,7 +268,7 @@ LITERATURE_BANDS_DAILY = {
 # 1.1.1 keeps the fields and corrects CV preprocessing and PCA score units.
 CONTRACT_SCHEMA_VERSION = "1.1.1"
 PCA_MONITOR_SCHEMA_VERSION = "1.1.1"
-MODEL_REVISION = "2026-09-04.fold-local-cv-pca"
+MODEL_REVISION = "2026-12-14.fx-quality-asof"
 
 # SPEC 10.1 reference benchmark: mean rolling R² of the full OLS model, 126-day window
 BENCHMARK_R2_MEAN = {

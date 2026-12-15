@@ -46,11 +46,12 @@ export function runtimeHtml(data,build={},now=new Date()) {
   const stamp=s=>s?esc(String(s).replace('T',' ').replace(/\.\d+(?=[+-]|Z)/,'')):copy('Not recorded','未记录');
   return `<details class="runtime-details" data-runtime-tone="${tone}" data-runtime-state="${state}" data-runtime-freshness="${freshness}">
     <summary><i></i><span>${esc(label)}</span><span class="runtime-date">${copy('Attribution through','归因截至')} ${esc(runtime.attribution_as_of || 'n/a')}</span></summary>
-    <dl><div><dt>${copy('Last successful calculation','最近计算成功')}</dt><dd>${stamp(runtime.last_success_at)}</dd></div>
+    <div class="runtime-info"><dl><div><dt>${copy('Last successful calculation','最近计算成功')}</dt><dd>${stamp(runtime.last_success_at)}</dd></div>
       <div><dt>${copy('Latest attempt','最近一次尝试')}</dt><dd>${esc(copy(...labels[state]))} · ${stamp(attempt.started_at)}${attempt.exit_hex?` · ${esc(attempt.exit_hex)}`:''}</dd></div>
       <div><dt>${copy('Provisional contract rows','合同内待确认行')}</dt><dd>${esc(runtime.provisional_rows ?? 'n/a')}</dd></div>
       <div><dt>${copy('Run state observed','运行状态读取于')}</dt><dd>${stamp(runtime.observed_at)}</dd></div></dl>
     <p>${copy('Saved data remain readable after a failed attempt. A recent page build does not mean the calculation succeeded.','计算失败后仍可阅读已保存数据。网页刚刚构建，不代表计算已经成功。')}
       ${build.mode==='static'?copy('This is the state observed at build time; later runs require a new build.','这里展示构建时读取的状态，后续运行需要新构建才能反映。'):copy('Local state is refreshed every five minutes.','本地状态每五分钟检查一次。')}</p>
+    </div>
   </details>`;
 }

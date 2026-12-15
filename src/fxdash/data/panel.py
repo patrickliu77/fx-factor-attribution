@@ -33,6 +33,8 @@ class RawData:
     # meaning and must be blanked
     hy_oas: pd.Series | None = None
     hy_oas_splice: pd.Timestamp | None = None
+    fx_rejected: pd.DataFrame | None = None
+    fx_excluded: pd.DataFrame | None = None
 
 
 def _fx_return_panel(levels: dict[str, pd.Series]) -> pd.DataFrame:
@@ -59,7 +61,10 @@ def _fx_return_panel(levels: dict[str, pd.Series]) -> pd.DataFrame:
 
 def load_raw() -> RawData:
     """Fetch all raw series in one pass."""
-    fx_levels = yf_source.fetch_fx_closes()
+    from .fx_quality import apply_quality
+
+    flags = {}
+    fx_levels = yf_source.fetch_fx_closes(flags=flags)
     cmdty = yf_source.fetch_commodity_closes()
     etfs = yf_source.fetch_etf_closes()
     vix = fred_source.get_vix()
@@ -69,9 +74,9 @@ def load_raw() -> RawData:
     )
     foreign = {pair: fetch_foreign_yields(pair) for pair in PAIRS}
     hy_series, hy_splice = hy_oas.build()
-    return RawData(
+    raw = RawData(
         fx_levels=fx_levels,
-        fx_returns=_fx_return_panel(fx_levels),
+        fx_returns=pd.DataFrame(),
         cmdty=cmdty,
         etfs=etfs,
         us_yields=us_yields,
@@ -81,3 +86,4 @@ def load_raw() -> RawData:
         hy_oas=hy_series,
         hy_oas_splice=hy_splice,
     )
+    return apply_quality(raw, flags)

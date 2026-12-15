@@ -153,3 +153,17 @@ def test_download_filters_unclosed_bars(monkeypatch):
     assert future not in series.index
     assert len(series) == 2
     assert list(series.values) == [1.0, 2.0]
+
+
+def test_sunday_quote_does_not_become_a_closed_session(monkeypatch):
+    import yfinance
+    from fxdash.data import yf_source
+
+    frame = pd.DataFrame(
+        {"Close": [1.0, 1.1, 1.2]},
+        index=pd.to_datetime(["2026-12-11", "2026-12-13", "2026-12-14"]),
+    )
+    monkeypatch.setattr(yfinance, "download", lambda *args, **kwargs: frame)
+    monkeypatch.setattr(yf_source, "last_closed_bar_date", lambda: pd.Timestamp("2026-12-13"))
+    series = yf_source._download("MXN=X", auto_adjust=False)
+    assert series.to_dict() == {pd.Timestamp("2026-12-11"): 1.0}

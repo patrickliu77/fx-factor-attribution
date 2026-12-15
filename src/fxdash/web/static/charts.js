@@ -120,10 +120,10 @@ export function priceOption(data, scale) {
     },
     series: [{
       type: "line", data: data.values, showSymbol: false, smooth: false,
-      lineStyle: { color, width: 1.8 },
+      lineStyle: { color, width: 1.6 },
       areaStyle: {
         color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-          { offset: 0, color: alpha(color, 0.26) },
+          { offset: 0, color: alpha(color, 0.12) },
           { offset: 1, color: alpha(color, 0) },
         ]),
       },

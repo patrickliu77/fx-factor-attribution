@@ -41,9 +41,10 @@ from .coverage import enforce as enforce_coverage
 from .data import diagnose, panel as panel_mod
 from .data.alignment import read_profile
 from .data.base import dump_records, record, records, reset_records
-from .data.vintages import capture_raw, now_utc
+from .data.vintages import capture_raw, now_utc, replay_raw
+from .data.fx_quality import apply_quality, protect_history, quality_events
 from .factors.build import build_pair_panel
-from .health import run_health_checks
+from .health import check_live_fallbacks, run_health_checks
 from . import heartbeat
 from .models.pca_monitor import run_monitor
 from .models.rolling import rolling_fit
@@ -138,6 +139,40 @@ def benchmark_report(r2_by_pair: dict[str, pd.Series]) -> dict:
     return verdict
 
 
+def _fit_worker(frame, pair, window, model):
+    # Each worker owns an entire rolling path, including penalty refit state.
+    reset_records()
+    fit = rolling_fit(frame, pair, window, model, design_for(pair, model))
+    return fit, records()
+
+
+def _fits(panels, args):
+    jobs = [(p, w, m) for p in args.pairs for w in args.windows for m in args.models]
+    if args.workers == 1:
+        for p, w, m in jobs:
+            yield p, w, m, rolling_fit(panels[p], p, w, m, design_for(p, m))
+        return
+    from concurrent.futures import ProcessPoolExecutor
+    with ProcessPoolExecutor(max_workers=args.workers) as pool:
+        futures = [pool.submit(_fit_worker, panels[p], p, w, m) for p, w, m in jobs]
+        for (p, w, m), future in zip(jobs, futures):
+            fit, audit = future.result()
+            for entry in audit:
+                record(**entry)
+            yield p, w, m, fit
+
+
+def _replay_current():
+    previous = json.loads((OUTPUT_DIR / "run_manifest.json").read_bytes())
+    source = previous["input_archive"]
+    root = (OUTPUT_DIR / "input_archive" / "captures").resolve()
+    path = (OUTPUT_DIR / source["manifest"]).resolve()
+    if path.parent != root or json.loads(path.read_bytes())["sha256"] != source["sha256"]:
+        raise ValueError("capture reference does not match run manifest")
+    # replay_raw verifies both the manifest contents and individual object hashes.
+    return apply_quality(replay_raw(path)), source
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="fxdash.run")
     parser.add_argument(
@@ -154,6 +189,10 @@ def main(argv=None) -> int:
     parser.add_argument("--models", nargs="*", default=MODELS)
     parser.add_argument("--rediagnose", action="store_true", help="rerun alignment diagnostics")
     parser.add_argument("--skip-report", action="store_true")
+    parser.add_argument("--workers", type=int, default=1, choices=range(1, 13),
+                        help="parallel rolling paths, with a single ordered contract writer")
+    parser.add_argument("--replay-current", action="store_true",
+                        help="backfill from the last verified input archive without downloading")
     parser.add_argument(
         "--allow-coverage-shrink",
         action="store_true",
@@ -174,12 +213,15 @@ def main(argv=None) -> int:
     if args.rewrite_history and mode is not RunMode.BACKFILL:
         parser.error("--rewrite-history is only allowed together with --mode backfill")
 
+    complete = (pd.Timestamp(args.start) <= pd.Timestamp(START) and args.end is None
+                and set(args.pairs) == set(PAIRS)
+                and set(args.windows) == set(WINDOWS)
+                and set(args.models) == set(MODELS))
+    if args.replay_current and not (args.rewrite_history and complete):
+        parser.error("--replay-current requires a complete backfill with --rewrite-history")
     require_compatible_history(
         OUTPUT_DIR, rewrite_history=args.rewrite_history,
-        complete=(pd.Timestamp(args.start) <= pd.Timestamp(START) and args.end is None
-                  and set(args.pairs) == set(PAIRS)
-                  and set(args.windows) == set(WINDOWS)
-                  and set(args.models) == set(MODELS)),
+        complete=complete,
     )
 
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -195,12 +237,28 @@ def main(argv=None) -> int:
     print("Loading raw series ...")
     reset_records()
     capture_started = now_utc()
-    raw = panel_mod.load_raw()
+    replay_source = None
+    if args.replay_current:
+        raw, replay_source = _replay_current()
+        record("archive_replay", series=replay_source["sha256"], observed_at=replay_source["observed_at"])
+    else:
+        raw = panel_mod.load_raw()
     # Persist exact parsed inputs before any modelling or contract mutation.
     # Archive failures follow main_guarded's red-status path; never silently skip.
     input_capture = capture_raw(raw, OUTPUT_DIR, started_at=capture_started,
                                 source_records=records(), mode=mode.value)
     record("input_archive_saved", **input_capture)
+    fallback_findings = []
+    if mode is RunMode.LIVE and complete:
+        fallback_findings = check_live_fallbacks(records(), raw.fx_returns.index)
+        previous = OUTPUT_DIR / "run_manifest.json"
+        if previous.exists():
+            protect_history(json.loads(previous.read_bytes()), quality_events(raw))
+        excluded = getattr(raw, "fx_excluded", None)
+        if excluded is not None and len(excluded):
+            for pair in excluded.columns[excluded.iloc[-1]]:
+                fallback_findings.append({"check": "fx_return_quarantined", "pair": pair,
+                                          "date": str(excluded.index[-1].date()), "mode": "live"})
     _stage("load complete")
 
     print("Checking frozen offsets ...")
@@ -220,22 +278,17 @@ def main(argv=None) -> int:
 
     coverage = enforce_coverage(panels, strict=not args.allow_coverage_shrink)
 
-    for pair in args.pairs:
-        frame = panels[pair]
-        for window in args.windows:
-            for model in args.models:
-                factors = design_for(pair, model)
-                rolling = rolling_fit(frame, pair, window, model, factors)
-                result = attribute(frame, rolling)
-                error = identity_error(result)
-                if error > 1e-12:
-                    raise RuntimeError(
-                        f"attribution identity not closed {pair}/w{window}/{model}: "
-                        f"max error {error:.3e}"
-                    )
-                frames.append(build_contract(pair, window, model, result))
-                if window == DEFAULT_WINDOW and model == "ols":
-                    r2_by_pair[pair] = pd.Series(result.r2_full, index=result.dates)
+    for pair, window, model, rolling in _fits(panels, args):
+        result = attribute(panels[pair], rolling)
+        error = identity_error(result)
+        if not np.isfinite(error) or error > 1e-12:
+            raise RuntimeError(
+                f"attribution identity not closed {pair}/w{window}/{model}: max error {error:.3e}"
+            )
+        frames.append(build_contract(pair, window, model, result))
+        if window == DEFAULT_WINDOW and model == "ols":
+            r2_by_pair[pair] = pd.Series(result.r2_full, index=result.dates)
+        if model == args.models[-1]:
             print(f"  {pair} w{window} done")
 
     # Health checks: backfill does an end-of-period summary only, live evaluates per
@@ -244,6 +297,8 @@ def main(argv=None) -> int:
     _stage("rolling estimation and attribution complete")
     r2_panel = pd.DataFrame(r2_by_pair).sort_index()
     findings, current_findings = run_health_checks(r2_panel, panels, mode.value)
+    findings.extend(fallback_findings)
+    current_findings.extend(fallback_findings)
     _stage("health checks complete")
 
     incoming = pd.concat(frames, ignore_index=True)
@@ -304,7 +359,28 @@ def main(argv=None) -> int:
         reports = build_all_reports(contract, panels, monitor, raw)
         print(f"\nreports: {len(reports)}")
 
+    # Research is optional and never changes contract values or trading-day
+    # finality. Consumers verify the exact capture before serving these checks.
+    timing_state = "skipped"
+    if complete and not args.skip_report:
+        try:
+            from .research.timing import evaluate, save_report
+
+            record("timing_research_begin")
+            timing = evaluate(raw, panels=panels)
+            save_report(OUTPUT_DIR, timing, capture_hash=input_capture["sha256"],
+                        as_of=str(contract["date"].max().date()), live=mode is RunMode.LIVE)
+            timing_state = "ready"
+        except Exception as exc:
+            timing_state = "unavailable"
+            print(f"Optional timing study unavailable ({type(exc).__name__})")
+        record("timing_research_end", state=timing_state)
+        _stage(f"timing study {timing_state}")
+
     manifest = {
+        "fx_quarantine": quality_events(raw),
+        "replay_source": replay_source,
+        "timing_study": timing_state,
         "mode": mode.value,
         "input_archive": input_capture,
         "model_revision": MODEL_REVISION,
