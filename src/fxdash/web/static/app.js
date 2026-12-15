@@ -34,11 +34,14 @@ const state = {
   window: Number(localStorage.getItem("fxdash.window")) || 126,
   model: localStorage.getItem("fxdash.model") || "ols",
   period: 5,
+  bucket: null,
   meta: null,
   quotes: null,
   pendingQuotes: null,
   quoteRefreshFailed: false,
   ranges: {},
+  dailyLayout: localStorage.getItem("fxdash.dailyLayout") === "table" ? "table" : "cards",
+  dailySort: {key:"residual", direction:-1},
   compare: {range:"6m", pair:null, sort:{key:"change",direction:-1}},
   checks: {arm:"lag1", period:"all", pair:"USDNOK", weight:50, showMix:false},
   historyDate: {},
@@ -53,6 +56,7 @@ const state = {
   pulse: null,
 };
 const charts = new Map();
+let resizeComparison = null;
 const priceRequests = new Map();
 const priceDates = new Map();
 let renderGeneration = 0;
@@ -176,7 +180,12 @@ const mean = (xs) => {
   return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
 };
 
-function disposeCharts() { charts.forEach((c) => c.dispose()); charts.clear(); priceDates.clear(); }
+function disposeCharts() {
+  resizeComparison = null;
+  charts.forEach(c => c.dispose());
+  charts.clear();
+  priceDates.clear();
+}
 function mount(el, option, key) {
   if (!el) return null;
   const c = echarts.init(el, null, { renderer: "canvas" });
@@ -537,7 +546,10 @@ function applyTheme(theme) {
 function renderThemeButton() {
   const btn = document.getElementById("themebtn");
   const dark = getTheme() !== "light";
-  btn.textContent = dark ? "☀" : "☾";
+  btn.innerHTML = `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    ${dark ? '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>'
+      : '<path d="M20.8 14.1A9 9 0 0 1 9.9 3.2a8 8 0 0 0 10.9 10.9Z"/>'}
+  </svg>`;
   btn.title = dark ? t("theme.light") : t("theme.dark");
   btn.setAttribute("aria-label", btn.title);
   btn.onclick = () => { applyTheme(dark ? "light" : "dark"); renderThemeButton(); paintTape(state.quotes); render(); };
@@ -1118,6 +1130,67 @@ function leadingFactorsHtml(values, scale = 1) {
     }).join("") : `<span>${esc(t("drivers.empty"))}</span>`}</div>`;
 }
 
+function layoutControl(layout) {
+  const button = (mode, path) => {
+    const name = esc(t("fx."+mode));
+    return `<button type="button" data-layout="${mode}" aria-label="${name}" title="${name}" aria-pressed="${layout===mode}">
+      <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="${path}"/></svg>
+    </button>`;
+  };
+  return `<div class="layout-switch" role="group" aria-label="${esc(t("fx.layout"))}">
+    ${button("cards","M2 2h5.5v5.5H2z M10.5 2H16v5.5h-5.5z M2 10.5h5.5V16H2z M10.5 10.5H16V16h-5.5z")}
+    ${button("table","M1 3h3m2 0h11M1 9h3m2 0h11M1 15h3m2 0h11")}
+  </div>`;
+}
+
+// Each column keeps its sign. Rank contributions by magnitude so a large
+// negative surprise is as easy to find as a large positive one.
+function dailyTable(rows, sharedProvisional) {
+  const {key, direction} = state.dailySort;
+  const groups = ["systematic","exogenous","residual"];
+  const magnitude = groups.includes(key);
+  const field = row => magnitude && Number.isFinite(row[key]) ? Math.abs(row[key]) : row[key];
+  const sorted = rows.slice().sort((a,b) => {
+    if (key === "pair") return direction*a.pair.localeCompare(b.pair);
+    const x = field(a), y = field(b);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return Number.isFinite(y)-Number.isFinite(x);
+    return direction*(x-y) || a.pair.localeCompare(b.pair);
+  });
+  const column = (name, title, short) => {
+    const active = name === key;
+    const order = active ? direction===1 ? "ascending" : "descending" : "none";
+    const full = active && groups.includes(name) ? "|"+title+"|" : title;
+    const tip = groups.includes(name) ? title+" · "+t("fx.absolute") : title;
+    return `<th scope="col" aria-sort="${order}"><button type="button" data-daily-sort="${name}" title="${esc(tip)}" aria-label="${esc(tip)}">
+      <span>${esc(full)}</span><span>${esc(short||title)}</span>${active ? direction===1 ? " ↑" : " ↓" : ""}
+    </button></th>`;
+  };
+  const max = Math.max(0,...rows.flatMap(row => groups.map(g => Number.isFinite(row[g]) ? Math.abs(row[g]) : 0)));
+  const cell = v => Number.isFinite(v) ? fmtBp1(v*1e4) : "—";
+  const bar = v => {
+    const w = Number.isFinite(v) && max ? 50*Math.abs(v)/max : 0;
+    return `<td><span class="daily-value"><span aria-hidden="true"><i style="width:${w}%;${v<0?"right":"left"}:50%;background:${dirColor(v)}"></i></span>${cell(v)}</span></td>`;
+  };
+  const body = sorted.map(row => {
+    const top = rankedContributions(row.contributions)[0];
+    return `<tr>
+      <th scope="row"><a href="#/research/${esc(row.pair)}"><i style="background:var(--${esc(row.pair)})"></i>${esc(label(row.pair))}<span aria-hidden="true">↗</span></a>
+        ${row.provisional && !sharedProvisional ? `<small>${esc(t("quote.provisional"))}</small>` : ""}
+      </th>
+      <td style="color:${dirColor(row.y)}">${cell(row.y)}</td>
+      ${groups.map(group => bar(row[group])).join("")}
+      <td>${Number.isFinite(row.r2_full) ? row.r2_full.toFixed(3) : "—"}</td>
+      <td>${top ? `<span>${esc(t("factor."+top[0]) === "factor."+top[0] ? top[0] : t("factor."+top[0]))}</span> ${cell(top[1])}` : "—"}</td>
+    </tr>`;
+  }).join("");
+  return `<table class="daily-table" aria-label="${esc(t("fx.breakdown"))} · ${esc(t("return.log"))} bp">
+    <thead><tr>${column("pair",t("attr.pair"))}${column("y",t("attr.move")+" (bp)","bp")}
+    ${column("systematic",t("sys"),t("fx.shortSys"))}${column("exogenous",t("exo"),t("fx.shortExo"))}
+    ${column("residual",t("res"),t("fx.shortRes"))}${column("r2_full",t("fx.fit"))}
+    <th scope="col">${esc(t("fx.driver"))}</th></tr></thead><tbody>${body}</tbody>
+  </table>`;
+}
+
 function cardHtml(pair, row, counts, robust, quotes = state.quotes, sharedProvisional = false) {
   const q = (quotes && quotes.items.find((x) => x.pair === pair)) || null;
   const agreed = robust?.available && robust.agree;
@@ -1272,6 +1345,9 @@ async function pageFX(view, isCurrent, context) {
   const robust = overview.robustness || {};
   const quotes = context.quoteSnapshot;
   const sharedProvisional = pairs.length > 0 && pairs.every(p => byPair[p]?.provisional);
+  if (state.focusPair) state.dailyLayout = "cards";
+  const asTable = state.dailyLayout === "table";
+  const table = () => dailyTable(pairs.map(pair => byPair[pair]),sharedProvisional);
   const grid = pairs.map(p => cardHtml(p, byPair[p], counts, robust[p], quotes, sharedProvisional));
   const helpers = {esc,t,zh:getLang()==="zh",label,fmtLevel,fmtPct,dirColor,mount};
   // Only share identical price requests within this render, never across snapshots.
@@ -1297,12 +1373,14 @@ async function pageFX(view, isCurrent, context) {
           <button type="button" aria-controls="fx-read" aria-expanded="false">${esc(t("read.title"))}</button>
           <a href="#/attribution">${esc(t("fx.all"))} ↗</a>
         </div>
+        ${layoutControl(state.dailyLayout)}
       </div>
       <section id="fx-read" hidden>
         <p class="read__body">${esc(composeRead(daily))}</p>
         <div class="read__note">${esc(t("read.note"))}</div>
       </section>
-      <div class="cards">${grid.join("")}</div>
+      <div class="daily-list" ${asTable ? "" : "hidden"}>${asTable ? table() : ""}</div>
+      <div class="cards" ${asTable ? "hidden" : ""}>${grid.join("")}</div>
       <div class="helpwrap">
         <button class="helpbtn" type="button" id="helpbtn" aria-pressed="${state.helpOpen}">
           <i>?</i>${esc(t("legend.open"))}</button>
@@ -1383,8 +1461,42 @@ async function pageFX(view, isCurrent, context) {
   // After a full repaint that arrives with a panel already expanded (model,
   // window or language switch), day analysis buttons have to be rebound too
   bindPairPanel(state.openPair);
-  bindComparison(view,pairs,state.compare,load,helpers);
-  pairs.forEach(pair => drawPrice(pair,load));
+  resizeComparison = bindComparison(view,pairs,state.compare,load,helpers);
+  const cards = view.querySelector(".cards"), list = view.querySelector(".daily-list");
+  let drawn = false;
+  function showCards() {
+    if (!drawn) {
+      pairs.forEach(pair => drawPrice(pair,load));
+      drawn = true;
+    } else {
+      for (const pair of pairs) {
+        charts.get("px:"+pair)?.resize();
+        renderPriceLabels(pair);
+      }
+    }
+    repositionPairPanel();
+  }
+  if (!asTable) showCards();
+  const switcher = view.querySelector(".layout-switch");
+  switcher.onclick = e => {
+    const choice = e.target.closest("[data-layout]");
+    if (!choice || choice.dataset.layout === state.dailyLayout) return;
+    state.dailyLayout = choice.dataset.layout;
+    try { localStorage.setItem("fxdash.dailyLayout",state.dailyLayout); } catch { /* session only */ }
+    switcher.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed",String(b===choice)));
+    cards.hidden = state.dailyLayout==="table";
+    list.hidden = !cards.hidden;
+    if (cards.hidden) list.innerHTML = table();
+    else showCards();
+  };
+  list.onclick = e => {
+    const key = e.target.closest("[data-daily-sort]")?.dataset.dailySort;
+    if (!key) return;
+    const direction = key===state.dailySort.key ? -state.dailySort.direction : key==="pair" ? 1 : -1;
+    state.dailySort = {key,direction};
+    list.innerHTML = table();
+    list.querySelector(`[data-daily-sort="${key}"]`).focus({preventScroll:true});
+  };
   const focusPair = state.focusPair;
   state.focusPair = null;
   if (focusPair) requestAnimationFrame(() => {
@@ -1453,7 +1565,7 @@ function divergingRow(row, order, half) {
     if (s.value < 0) { neg += Math.abs(s.value); left = 50 - (neg / (half * 2)) * 100; }
     else { left = 50 + (pos / (half * 2)) * 100; pos += s.value; }
     return `<i style="left:${left}%;width:${w}%;background:var(--b-${s.key})"
-      title="${esc(s.key)} ${fmtBp1(s.value)} bp"></i>`;
+      title="${esc(t("bucket."+s.key))} ${fmtBp1(s.value)} bp"></i>`;
   }).join("");
   return `<div class="diverge"><div class="diverge__zero"></div>${html}</div>`;
 }
@@ -1477,8 +1589,9 @@ async function pageAttribution(view, isCurrent, context) {
   });
   half = Math.ceil(half / 20) * 20;
 
-  const legend = order.map((k) =>
-    `<div><i style="background:var(--b-${k})"></i>${esc(t("bucket."+k) === "bucket."+k ? data.bucket_labels[k] : t("bucket."+k))}</div>`).join("");
+  const bucketName = k => t("bucket."+k) === "bucket."+k ? data.bucket_labels[k] : t("bucket."+k);
+  const legend = order.map(k =>
+    `<button type="button" data-bucket="${esc(k)}" aria-pressed="false"><i style="background:var(--b-${k})"></i>${esc(bucketName(k))}</button>`).join("");
 
   const robust = data.robustness || {};
   const allAgree = rows.length > 0 && rows.every(r => robust[r.pair]?.available && robust[r.pair].agree);
@@ -1491,7 +1604,7 @@ async function pageAttribution(view, isCurrent, context) {
     </table>
   </details>` : "";
   const body = rows.map((r) => `<div class="attrrow">
-      <div class="name"><a href="#/research/${r.pair}">${esc(label(r.pair))} ↗</a></div>
+      <div class="name"><a href="#/research/${r.pair}"><i style="background:var(--${r.pair})"></i>${esc(label(r.pair))} ↗</a></div>
       <div class="num r" style="color:${dirColor(r.y_bp)}">${fmtBp1(r.y_bp)}</div>
       ${divergingRow(r, order, half)}
       <div class="num r attrresidual" data-label="${esc(t("res"))}">${fmtBp1(r.residual_bp)}</div>
@@ -1557,12 +1670,12 @@ async function pageAttribution(view, isCurrent, context) {
       </details>${rows.some(r=>r.contains_provisional) ? `<span class="hint">${esc(t("attr.provisional"))}</span>` : ""}
         ${consensus}
       </div>
-      <div class="legend">${legend}</div>
+      <div class="legend" role="group" aria-label="${esc(t("attr.decomp"))}">${legend}</div>
       ${allAgree ? "" : `<div class="hint attr-badge-basis">${esc(t("attr.robust"))}</div>`}
       <div class="table-scroll" tabindex="0" role="region" aria-label="${esc(t("attr.title"))}"><div class="col attrtable${allAgree ? " shared-status" : ""}">
         <div class="attrhead"><div>${esc(t("attr.pair"))}</div>
           <div class="r">${esc(t("attr.move"))}</div>
-          <div>${esc(t("attr.decomp"))}</div>
+          <div class="decomp-label">${esc(t("attr.decomp"))}</div>
           <div class="r">${esc(t("res"))}</div>
           ${allAgree ? "" : `<div>${esc(t("attr.robust"))}</div>`}</div>
         ${body}
@@ -1581,6 +1694,27 @@ async function pageAttribution(view, isCurrent, context) {
       ${structureShell()}
     </div></article>`, context);
   bindControls(view);
+  // Keep the zero, scale and totals fixed when isolating a contribution.
+  const keys = view.querySelectorAll("[data-bucket]");
+  function showBucket(key) {
+    state.bucket = key;
+    keys.forEach(b => b.setAttribute("aria-pressed",String(b.dataset.bucket===key)));
+    view.querySelector(".decomp-label").textContent = key ? bucketName(key)+" (bp)" : t("attr.decomp");
+    view.querySelectorAll(".attrrow").forEach((el,i) => {
+      el.querySelector(".diverge").outerHTML = divergingRow(rows[i],key ? [key] : order,half);
+      el.querySelector(".leading-factors").hidden = !!key;
+      if (key) {
+        const amount = key==="residual" ? rows[i].residual_bp : rows[i].buckets?.[key];
+        const detail = document.createElement("b");
+        detail.className = "bucket-detail";
+        detail.style[amount<0?"left":"right"] = "calc(50% + 8px)";
+        detail.textContent = fmtBp1(amount)+" bp";
+        el.querySelector(".diverge").append(detail);
+      }
+    });
+  }
+  keys.forEach(b => b.onclick = () => showBucket(state.bucket===b.dataset.bucket ? null : b.dataset.bucket));
+  if (order.includes(state.bucket)) showBucket(state.bucket);
   view.querySelectorAll("#periodctl button").forEach(b=>b.onclick=()=>{state.period=Number(b.dataset.days);render({control:{kind:"period",value:b.dataset.days}});});
   const structure = view.querySelector("#market-structure");
   const selectedWindow = context.window;
@@ -1815,7 +1949,8 @@ window.addEventListener("resize", () => {
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => {
     repositionPairPanel();
-    charts.forEach((c) => c.resize());
+    charts.forEach((c) => { if (c.getDom().clientWidth) c.resize(); });
+    resizeComparison?.();
     for (const pair of priceDates.keys()) renderPriceLabels(pair);
   }, 140);
 });

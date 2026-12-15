@@ -1,9 +1,13 @@
 // Research views read saved coefficients and contributions; no model fitting here.
-import { getLang } from './i18n.js';
+import { getLang, t } from './i18n.js';
 import { tokens } from './charts.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const copy = (en, zh) => getLang() === 'zh' ? zh : en;
+const factorLabel = key => {
+  const name = t('factor.'+key);
+  return name === 'factor.'+key ? key : name;
+};
 const bp = x => x == null ? 'n/a' : `${x > 0 ? '+' : ''}${(x * 1e4).toFixed(1)}`;
 const unit = f => f === 'dVIX' ? copy('VIX point','VIX 点') : f.startsWith('d')
   ? copy('yield percentage point','收益率百分点') : copy('log return','对数收益');
@@ -15,8 +19,8 @@ export function researchHtml(data, label, controls, comparison = null) {
   return `<article class="research">
     <div class="between"><a class="card__research" href="#/attribution">← ${copy('Attribution','归因')}</a>
       <a class="study-link" href="#/checks">${copy("Test the lag assumptions","检验滞后假设")} ↗</a></div>
-    <header class="headrow"><div><h1 class="page">${esc(label)}</h1><p class="lede">${copy('Factor contributions and sensitivity','因子贡献与敏感度')}</p></div>${controls}</header>
-    <p class="stack-note">${esc(data.dates[0])} ${copy('to','至')} ${esc(data.dates[last])}, ${data.dates.length} ${copy('trading observations. Saved results for the selected model and training window.','个交易观测。以下展示所选模型与训练窗口的已保存结果。')}</p>
+    <header class="headrow"><div><h1 class="page">${esc(label)}</h1>
+      <p class="stack-note">${esc(data.dates[0])} – ${esc(data.dates[last])} · ${data.dates.length} ${copy('observations','个观测')}</p></div>${controls}</header>
     <section class="research-panel daily-history">
       <header><h2 class="sec">${copy('Daily contributions','单日贡献')}</h2>
         <div class="history-nav">
@@ -120,7 +124,7 @@ export function researchOptions(data, factor, last = data.dates.length - 1) {
     animation:false,
     textStyle:{color:C.text,fontFamily:C.mono},
     grid:{left:64,right:24,top:20,bottom:68,containLabel:false},
-    tooltip:{trigger:'axis',backgroundColor:C.raise,borderColor:C.line,textStyle:{color:C.text}},
+    tooltip:{trigger:'axis',confine:true,transitionDuration:0,backgroundColor:C.panel,borderColor:C.line,textStyle:{color:C.text,fontSize:12}},
     xAxis:{type:'category',data:data.dates,boundaryGap:false,axisLabel:{color:C.mute,formatter:s=>s.slice(2)},axisLine:{lineStyle:{color:C.line}}},
     yAxis:{type:'value',scale:true,axisLabel:{color:C.mute},splitLine:{lineStyle:{color:C.grid}}},
     dataZoom:[{type:'slider',height:18,bottom:8,borderColor:C.line,textStyle:{color:C.mute}}],
@@ -129,12 +133,13 @@ export function researchOptions(data, factor, last = data.dates.length - 1) {
   const signed = data.factors.map(f=>({name:f,value:data.contributions[f][last]}));
   signed.push({name:copy('Residual','残差'),value:data.residual[last]});
   const options = {
-    contribution:{...base,dataZoom:[],grid:{left:98,right:62,top:16,bottom:30},
+    contribution:{...base,dataZoom:[],grid:{left:getLang()==='zh'?78:120,right:55,top:12,bottom:30},
       tooltip:{...base.tooltip,trigger:'item',formatter:p=>`${esc(p.name)}: ${p.value == null ? 'n/a' : Number(p.value).toFixed(1)} bp`},
       xAxis:{...base.yAxis,type:'value',name:'bp',scale:false,axisLabel:{hideOverlap:true,color:C.mute,fontSize:11}},
       yAxis:['left','right'].map(position=>({type:'category',position,data:signed.map(s=>s.name),inverse:true,
-        axisLabel:{color:position==='left'?C.mute:C.text,fontSize:11,interval:0,
-          formatter:(name,i)=>position==='left'?name:bp(signed[i].value)},
+        axisLabel:{color:position==='left'?C.mute:C.text,fontSize:12,interval:0,
+          fontFamily:position==='left'?getComputedStyle(document.documentElement).getPropertyValue('--display'):C.mono,
+          formatter:(name,i)=>position==='left'?factorLabel(name):bp(signed[i].value)},
         axisTick:{show:false},axisLine:{show:false}})),
       series:[{type:'bar',barMaxWidth:18,data:signed.map((s,i)=>({name:s.name,value:s.value==null?null:s.value*1e4,
         itemStyle:{color:i===signed.length-1?C.res:data.factor_groups.systematic.includes(s.name)?C.sys:C.exo}}))}]},

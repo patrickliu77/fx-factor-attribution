@@ -1,5 +1,5 @@
 // Price comparison uses a shared calendar. A missing print never becomes a flat return.
-import {sparkObservation, tokens} from "./charts.js";
+import {shortDate, sparkObservation, tokens} from "./charts.js";
 
 const ranges = ["5d", "1m", "6m", "ytd", "1y", "5y", "max"];
 
@@ -11,9 +11,9 @@ export function alignPrices(rows) {
   if (dates.length < 2) return null;
   const lines = valid.map((row, i) => {
     const first = maps[i].get(dates[0]);
-    const last = maps[i].get(dates.at(-1));
-    const prices = dates.map(d => 100 * (maps[i].get(d) / first));
-    return {pair: row.pair, last, digits: row.digits, prices, change: prices.at(-1) - 100};
+    const closes = dates.map(d => maps[i].get(d));
+    const prices = closes.map(value => 100 * (value / first));
+    return {pair: row.pair, last: closes.at(-1), digits: row.digits, closes, prices, change: prices.at(-1) - 100};
   });
   return {dates, lines};
 }
@@ -23,13 +23,19 @@ export function comparisonShell({esc, t, zh}, state) {
     <header class="compare-top">
       <h1 id="compare-title">${zh ? "美元相对走势" : "Dollar performance"}</h1>
       <button type="button" class="compare-reset" data-line="" hidden>${zh ? "显示全部" : "Show all"} ×</button>
+      <div class="compare-scale" role="group" aria-label="${zh ? "纵轴单位" : "Chart scale"}">
+        <button type="button" data-scale="percent" aria-pressed="${!state.index}" title="${zh ? "区间涨跌幅" : "Percentage return"}">%</button>
+        <button type="button" data-scale="index" aria-pressed="${!!state.index}" title="${zh ? "起点为 100" : "Rebase to 100"}">100</button>
+      </div>
       <div class="ranges compare-ranges" role="group" aria-label="${zh ? "比较区间" : "Comparison period"}">
         ${ranges.map(key => `<button type="button" data-horizon="${key}" aria-pressed="${key===state.range}">${esc(t("range."+key))}</button>`).join("")}
       </div>
     </header>
     <div class="compare-grid">
       <div class="compare-figure">
-        <div class="compare-plot" role="img" aria-label="${zh ? "美元兑各币种价格指数，起始值 100" : "Dollar prices rebased to 100"}"></div>
+        <div class="compare-plot" tabindex="0" role="group" aria-labelledby="compare-title" aria-describedby="compare-keys"></div>
+        <span id="compare-keys" class="chart-access">${zh ? "方向键逐日查看收盘价和区间涨跌，按 Esc 返回期末。" : "Use left and right arrows to inspect closes and returns. Escape returns to the last close."}</span>
+        <span class="chart-access compare-spoken" aria-live="polite"></span>
         <div class="compare-notice" role="status"></div>
       </div>
       <div class="compare-quotes"></div>
@@ -37,66 +43,139 @@ export function comparisonShell({esc, t, zh}, state) {
   </section>`;
 }
 
-function option(data, state, helpers) {
-  const {esc, label, fmtPct} = helpers;
+function option(data, state, helpers, width) {
+  const {label, zh} = helpers;
   const C = tokens();
   const longRange = Date.parse(data.dates.at(-1)) - Date.parse(data.dates[0]) > 300 * 86400000;
   const cs = getComputedStyle(document.documentElement);
   const color = pair => cs.getPropertyValue("--" + pair).trim() || C.accent;
+  const narrow = width < 480;
+  const count = Math.max(2, Math.min(8, Math.floor((width-88)/(longRange ? 91 : 74))));
+  const step = (data.dates.length-1)/count;
   return {
     animation: false,
-    grid: {left: 42, right: 28, top: 14, bottom: 30},
-    tooltip: {
-      trigger: "axis", confine: true, backgroundColor: C.panel, borderColor: C.line, borderWidth: 1,
-      textStyle: {color: C.text, fontFamily: C.mono, fontSize: 12}, transitionDuration: 0,
-      formatter: points => `<strong>${esc(points[0].axisValue)}</strong>` +
-        [...points].sort((a,b) => b.data-a.data).map(p =>
-          `<div class="compare-tip">${p.marker} ${esc(p.seriesName)} <b>${fmtPct(p.data-100)}</b></div>`).join(""),
-    },
+    grid: {left:narrow ? 38 : 48, right:narrow ? 40 : 57, top:16, bottom:34},
+    // The watchlist reads out the cursor. A six-row tooltip would obscure the lines.
+    tooltip: {trigger:"axis", showContent:false, transitionDuration:0},
+    axisPointer: {animation:false, snap:true},
     xAxis: {
-      type: "category", boundaryGap: false, data: data.dates, axisTick: {show: false}, axisLine: {show:false},
-      axisLabel: {color: C.axis, fontFamily: C.mono, fontSize: 11, hideOverlap: true,
-        interval: Math.max(0,Math.ceil((data.dates.length-1)/(innerWidth<760 ? 4 : 7))-1),
-        showMinLabel: true, showMaxLabel: true, margin: 13,
-        formatter: day => longRange ? day.slice(0,7) : day.slice(5)},
-      axisPointer: {lineStyle: {color:C.axis, type:"dashed"}},
+      type:"category", boundaryGap:false, data:data.dates, axisTick:{show:false}, axisLine:{show:false},
+      axisLabel: {color:C.axis, fontFamily:C.mono, fontSize:11, hideOverlap:true, margin:12,
+        interval: i => i === Math.round(Math.round(i/step)*step),
+        showMinLabel:true, showMaxLabel:true,
+        formatter: day => longRange ? day.slice(0,7) : zh ? day.slice(5).replace("-","/") : shortDate(day)},
+      axisPointer: {show:true, lineStyle:{color:C.mute,type:"dashed"}, label:{show:true,margin:6,
+        fontFamily:C.mono,fontSize:11,color:C.panel,backgroundColor:C.text,padding:[5,7]}},
     },
     yAxis: {
-      type: "value", scale: true, splitNumber: 5, axisLine: {show:false}, axisTick: {show:false},
-      splitLine: {lineStyle: {color:C.grid}},
-      axisLabel: {color:C.axis, fontFamily:C.mono, fontSize:11, hideOverlap:true},
+      type:"value", scale:true, splitNumber:5, axisLine:{show:false}, axisTick:{show:false},
+      splitLine:{lineStyle:{color:C.grid}},
+      axisLabel:{color:C.axis, fontFamily:C.mono, fontSize:11, hideOverlap:true,
+        formatter: v => state.index ? String(v) : Number((v-100).toFixed(3))+"%"},
     },
     series: data.lines.map((line,i) => {
       const focus = state.pair === line.pair, fade = state.pair && !focus;
       const hue = color(line.pair);
       return {
         type:"line", name:label(line.pair), data:line.prices, showSymbol:false, z:focus ? 8 : 3,
-        itemStyle: {color:hue}, lineStyle: {color:hue, width:focus ? 2.7 : 1.8, opacity:fade ? .16 : 1},
-        emphasis: {focus: "series"},
-        markPoint: {silent:true, symbol:"circle", symbolSize:fade ? 0 : 6, label:{show:false},
+        itemStyle:{color:hue}, lineStyle:{color:hue, width:focus ? 2.6 : 1.8, opacity:fade ? .13 : 1},
+        emphasis:{focus:"series", scale:false},
+        endLabel:{show:!fade, formatter:line.pair.slice(-3), color:hue, fontWeight:600,
+          fontSize:11, fontFamily:C.mono, distance:narrow ? 6 : 12, backgroundColor:C.panel, padding:[2,2]},
+        labelLayout:{moveOverlap:"shiftY"},
+        markPoint:{silent:true, symbol:"circle", symbolSize:fade ? 0 : 5, label:{show:false},
           data:[{coord:[data.dates.length-1,line.prices.at(-1)]}]},
-        markLine: i ? undefined : {silent:true, symbol:"none", label:{show:false},
-          lineStyle:{color:C.axis, type:"dashed", opacity:.65}, data:[{yAxis:100}]},
+        markLine:i ? undefined : {silent:true, symbol:"none", label:{show:false},
+          lineStyle:{color:C.axis, type:"dashed", opacity:.7}, data:[{yAxis:100}]},
       };
     }),
   };
 }
 
+// Preserve each pixel column's extrema even on all-history views.
+function trend(values) {
+  const low = Math.min(...values), span = Math.max(...values) - low;
+  const xy = i => (i*90/(values.length-1)).toFixed(1)+","+
+    (span ? 23-(values[i]-low)*21/span : 12.5).toFixed(1);
+  const points = [xy(0)];
+  const stride = Math.max(1, Math.ceil(values.length/90));
+  for (let i=1; i<values.length-1; i+=stride) {
+    let hi=i, lo=i;
+    for (let k=i+1; k<Math.min(i+stride,values.length-1); k++) {
+      if (values[k]>values[hi]) hi=k;
+      if (values[k]<values[lo]) lo=k;
+    }
+    points.push(xy(Math.min(hi,lo)));
+    if (hi!==lo) points.push(xy(Math.max(hi,lo)));
+  }
+  points.push(xy(values.length-1));
+  return '<svg viewBox="0 0 90 25" preserveAspectRatio="none" aria-hidden="true"><polyline points="'+points.join(" ")+'"/></svg>';
+}
+
 export function bindComparison(view, pairs, state, load, helpers) {
-  const {zh, label, esc, mount, fmtLevel, fmtPct, dirColor} = helpers;
+  const {zh, t, label, esc, mount, fmtLevel, fmtPct, dirColor} = helpers;
   const root = view.querySelector(".comparison");
   const plot = root.querySelector(".compare-plot"), quotes = root.querySelector(".compare-quotes");
-  const notice = root.querySelector(".compare-notice");
-  const reset = root.querySelector(".compare-reset");
-  let generation = 0, chart, data;
+  const notice = root.querySelector(".compare-notice"), reset = root.querySelector(".compare-reset");
+  let generation = 0, chart, data, plotWidth, cursor = null, rows = [];
+
+  // During inspection keep the order stable so values never move between rows.
+  function inspect(index) {
+    if (!data || index === cursor) return;
+    cursor = index;
+    const i = index ?? data.dates.length-1;
+    const day = data.dates[i];
+    const stamp = quotes.querySelector("time");
+    stamp.dateTime = stamp.textContent = day;
+    quotes.classList.toggle("inspecting", index != null);
+    rows.forEach((row,k) => {
+      const line = data.lines[k], change = line.prices[i]-100;
+      row.children[1].textContent = fmtLevel(line.closes[i],line.digits);
+      row.children[2].style.color = dirColor(change);
+      row.children[2].textContent = fmtPct(change);
+      row.lastElementChild.style.setProperty("--cursor",100*i/(data.dates.length-1)+"%");
+    });
+  }
+  function release() {
+    if (cursor == null) return;
+    chart.dispatchAction({type:"hideTip"});
+    inspect(null);
+  }
+  function listen() {
+    chart.on("updateAxisPointer", e => {
+      if (!data) return;
+      const axis = e.axesInfo?.find(x => x.axisDim === "x");
+      const i = axis?.value;
+      inspect(Number.isInteger(i) && data.dates[i] ? i : null);
+    });
+    plot.addEventListener("pointerleave", e => { if (e.pointerType !== "touch") release(); });
+    plot.addEventListener("blur", release);
+    plot.addEventListener("keydown", e => {
+      if (!data) return;
+      const last = data.dates.length-1;
+      const next = {ArrowLeft:(cursor ?? last)-1, ArrowRight:(cursor ?? last)+1, Home:0, End:last}[e.key];
+      if (next == null) return;
+      e.preventDefault();
+      const i = Math.min(last, Math.max(0,next));
+      chart.dispatchAction({type:"showTip",seriesIndex:0,dataIndex:i});
+      inspect(i);
+      root.querySelector(".compare-spoken").textContent = data.dates[i]+" "+rows.map(row =>
+        row.children[0].textContent+" "+row.children[1].textContent+" "+row.children[2].textContent).join(", ");
+    });
+  }
   function highlight() {
+    release();
     if (state.pair && !data.lines.some(x => x.pair === state.pair)) state.pair = null;
     reset.hidden = !state.pair;
-    const options = option(data,state,helpers);
+    plotWidth = plot.clientWidth;
+    const options = option(data,state,helpers,plotWidth);
     if (chart) chart.setOption(options,true);
-    else chart = mount(plot,options,"normalized");
-    for (const button of quotes.querySelectorAll("[data-line]")) {
-      button.setAttribute("aria-pressed", String(button.dataset.line === (state.pair || "")));
+    else {
+      chart = mount(plot,options,"normalized");
+      listen();
+    }
+    for (const button of rows) {
+      button.setAttribute("aria-pressed", String(button.dataset.line === state.pair));
     }
   }
   async function update() {
@@ -104,12 +183,15 @@ export function bindComparison(view, pairs, state, load, helpers) {
     const range = state.range;
     root.setAttribute("aria-busy", "true");
     notice.textContent = zh ? "正在对齐报价…" : "Aligning closes…";
+    data = null;
+    rows = [];
+    cursor = null;
     if (chart) chart.clear();
     quotes.replaceChildren();
-    const rows = await Promise.all(pairs.map(pair => load(pair,range).catch(() => null)));
+    const series = await Promise.all(pairs.map(pair => load(pair,range).catch(() => null)));
     if (!root.isConnected || ticket !== generation) return;
     root.removeAttribute("aria-busy");
-    data = alignPrices(rows);
+    data = alignPrices(series);
     if (!data) {
       notice.textContent = zh ? "没有足够的共同报价日。" : "Too few shared observations.";
       reset.hidden = true;
@@ -119,26 +201,42 @@ export function bindComparison(view, pairs, state, load, helpers) {
     drawQuotes();
   }
   function drawQuotes() {
+    release();
     const {lines} = data;
     const {key, direction} = state.sort;
     lines.sort((a,b) => direction * (key === "pair" ? a.pair.localeCompare(b.pair) : a[key]-b[key])
       || a.pair.localeCompare(b.pair));
-    const column = (field, title) => {
+    const column = (field,title) => {
       const arrow = key !== field ? "" : direction === 1 ? "↑" : "↓";
       return `<button type="button" data-sort="${field}">${title}<i>${arrow}</i></button>`;
     };
-    const low = Math.min(0,...lines.map(x => x.change));
-    const span = Math.max(.0001,Math.max(0,...lines.map(x => x.change))-low);
+    const end = data.dates.at(-1);
     quotes.innerHTML = `<div class="compare-header compare-cols">
-      ${column("pair",zh?"货币对":"Pair")}${column("last",zh?"期末汇价":"Close")}${column("change",zh?"区间涨跌":"Change")}
-    </div>${lines.map(x => `<button type="button" class="compare-row compare-cols" data-line="${esc(x.pair)}">
-      <span><i style="background:var(--${esc(x.pair)})"></i>${esc(label(x.pair))}</span>
-      <span>${fmtLevel(x.last, x.digits)}</span>
+      ${column("pair",zh?"货币对":"Pair")}${column("last",zh?"收盘价":"Close")}${column("change",zh?"涨跌幅":"Change")}
+      <time datetime="${end}">${end}</time>
+    </div>${lines.map(x => `<button type="button" class="compare-row compare-cols" data-line="${esc(x.pair)}" style="--pair:var(--${esc(x.pair)})">
+      <span><i></i>${esc(label(x.pair))}</span>
+      <span>${fmtLevel(x.last,x.digits)}</span>
       <span style="color:${dirColor(x.change)}">${fmtPct(x.change)}</span>
-      <span class="compare-bar" style="--zero:${-100*low/span}%"><b style="background:var(--${esc(x.pair)});margin-left:${100*(Math.min(0,x.change)-low)/span}%;width:${100*Math.abs(x.change)/span}%"></b></span>
+      <span class="compare-trend" title="${esc(t("range."+state.range))}">${trend(x.prices)}</span>
     </button>`).join("")}`;
+    rows = [...quotes.querySelectorAll(".compare-row")];
+    rows.forEach((row,seriesIndex) => {
+      const preview = type => {
+        if (!state.pair && chart && !chart.isDisposed()) chart.dispatchAction({type,seriesIndex});
+      };
+      row.onpointerenter = e => { if (e.pointerType === "mouse") preview("highlight"); };
+      row.onpointerleave = () => preview("downplay");
+      row.onfocus = () => { if (row.matches(":focus-visible")) preview("highlight"); };
+      row.onblur = () => preview("downplay");
+    });
     highlight();
   }
+  root.addEventListener("keydown", e => {
+    if (e.key !== "Escape") return;
+    if (cursor != null) release();
+    else if (state.pair && data) reset.click();
+  });
   root.addEventListener("click", e => {
     const button = e.target.closest("button");
     if (button?.dataset.sort && data) {
@@ -152,11 +250,18 @@ export function bindComparison(view, pairs, state, load, helpers) {
       state.pair = state.pair === button.dataset.line ? null : button.dataset.line || null;
       highlight();
       if (button === reset) quotes.querySelector(`[data-line="${previous}"]`)?.focus({preventScroll:true});
-    } else if (button?.dataset.horizon) {
+    } else if (button?.dataset.scale) {
+      state.index = button.dataset.scale === "index";
+      root.querySelectorAll("[data-scale]").forEach(b => b.setAttribute("aria-pressed",String(b === button)));
+      if (data) highlight();
+    } else if (button?.dataset.horizon && (!data || button.dataset.horizon !== state.range)) {
       state.range = button.dataset.horizon;
       root.querySelectorAll("[data-horizon]").forEach(b => b.setAttribute("aria-pressed",String(b === button)));
       update();
     }
   });
   update();
+  return () => {
+    if (data && plot.clientWidth !== plotWidth) highlight();
+  };
 }

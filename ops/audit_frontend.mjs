@@ -39,6 +39,24 @@ try {
     assert.ok((await page.locator('a.method-link').innerText()).length>3);
     await page.screenshot({path:path.join(out,`attribution-${lang}-${width}.png`),fullPage:true});
     results.push({lang,width,...layout});
+    const bars = () => page.locator('.attrrow .diverge').evaluateAll(els=>els.map(el=>el.innerHTML));
+    const stacked = await bars();
+    const totals = () => page.locator('.attrrow > .num').allTextContents();
+    const before = await totals();
+    for (const key of ['rates','residual']) {
+      await page.locator('[data-bucket="'+key+'"]').click();
+      assert.equal(await page.locator('.bucket-detail').count(),6);
+      assert.deepEqual(await totals(),before);
+      const focused = await page.locator('.attrrow .diverge').evaluateAll(els=>els.map(el=>{
+        const seg = el.querySelector('i');
+        if (!seg) return parseFloat(el.innerText) === 0;
+        const l = parseFloat(seg.style.left), w = parseFloat(seg.style.width);
+        return el.querySelectorAll('i').length===1 && Math.min(Math.abs(l-50),Math.abs(l+w-50))<.001;
+      }));
+      assert.ok(focused.every(Boolean));
+    }
+    await page.locator('[data-bucket="residual"]').click();
+    assert.deepEqual(await bars(),stacked);
     if (lang==='en' && width===1440) {
       for (const w of [63,126,252]) for (const model of ['ols','ridge','lasso']) for (const d of [1,5,21]) {
         await page.locator(`[data-ctl="window"] [data-v="${w}"]`).click();

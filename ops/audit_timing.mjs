@@ -52,7 +52,7 @@ try {
     assert.equal(await page.locator(".compare-notice").innerText(),"");
     assert.equal(await page.locator(".compare-reset").isVisible(),false);
     if (await page.locator("#tape").isVisible()) {
-      assert.equal((await page.locator("#tape").boundingBox()).height,width>760?34:30);
+      assert.equal((await page.locator("#tape").boundingBox()).height,width>760?30:27);
     }
     const identities = () => page.locator(".compare-row").evaluateAll(rows=>rows.map(x=>x.dataset.line));
     await page.locator('[data-sort="pair"]').click();
@@ -69,6 +69,41 @@ try {
     await read.click();
     assert.equal(await page.locator("#fx-read").isVisible(),false);
     await capture("market");
+    // Read the same aligned dates with the cursor and keyboard, without reordering.
+    const plot = page.locator(".compare-plot");
+    const dates = await plot.evaluate(el => window.echarts.getInstanceByDom(el).getOption().xAxis[0].data);
+    const watchDate = () => page.locator(".compare-header time").getAttribute("datetime");
+    const latestRows = await page.locator(".compare-row").allTextContents();
+    await plot.press("Home");
+    assert.equal(await watchDate(),dates[0]);
+    for (const value of await page.locator(".compare-row").evaluateAll(rows=>rows.map(r=>r.children[2].textContent))) {
+      assert.equal(value,"0.00%");
+    }
+    await plot.press("ArrowRight");
+    assert.equal(await watchDate(),dates[1]);
+    await plot.press("Escape");
+    assert.equal(await watchDate(),dates.at(-1));
+    assert.deepEqual(await page.locator(".compare-row").allTextContents(),latestRows);
+    await page.locator('[data-scale="index"]').click();
+    const axisAt = () => plot.evaluate(el => window.echarts.getInstanceByDom(el).getOption().yAxis[0].axisLabel.formatter(105));
+    assert.equal(await axisAt(),"105");
+    await page.locator('[data-scale="percent"]').click();
+    assert.equal(await axisAt(),"5%");
+    const daily = page.locator(".daily-table tbody tr");
+    await page.locator('[data-layout="table"]').click();
+    assert.equal(await daily.count(),6);
+    const amounts = () => daily.evaluateAll(rows => rows.map(r => Math.abs(parseFloat(r.cells[4].textContent))));
+    const abs = await amounts();
+    assert.deepEqual(abs,[...abs].sort((x,y)=>y-x));
+    await page.locator('[data-daily-sort="residual"]').click();
+    assert.deepEqual(await amounts(),abs.reverse());
+    await capture("daily-table");
+    await page.reload();
+    await daily.last().waitFor();
+    assert.equal(await page.locator(".cards").isVisible(),false);
+    await page.locator('[data-layout="cards"]').click();
+    await page.locator("[data-chart] canvas").last().waitFor();
+    await done();
     for (const range of (width===1440?["5d","1m","ytd","1y","5y","max","6m"]:["1m"])) {
       await page.locator('[data-horizon="'+range+'"]').click();
       await done();
