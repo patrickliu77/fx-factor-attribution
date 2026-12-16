@@ -1,10 +1,10 @@
 {
-  "built_at": "2026-09-19T20:45:20-05:00",
-  "tz_offset": "-05:00",
-  "data_version": "2026-09-19 19:56:58.530943-f72616ad",
-  "model_revision": "2026-09-04.fold-local-cv-pca",
-  "as_of": "2026-09-18",
-  "source_commit": "34a8779",
+  "built_at": "2026-12-15T20:40:49-08:00",
+  "tz_offset": "-08:00",
+  "data_version": "2026-12-15 17:12:04.770912-233d32bc",
+  "model_revision": "2026-12-14.fx-quality-asof",
+  "as_of": "2026-12-15",
+  "source_commit": "5c97f0a",
   "files": [
     "api/attribution/weekly.days-1.model-lasso.window-126.json",
     "api/attribution/weekly.days-1.model-lasso.window-252.json",
@@ -33,6 +33,7 @@
     "api/attribution/weekly.model-ridge.window-126.json",
     "api/attribution/weekly.model-ridge.window-252.json",
     "api/attribution/weekly.model-ridge.window-63.json",
+    "api/briefing/operations.json",
     "api/market/series/USDAUD.range-1d.json",
     "api/market/series/USDAUD.range-1m.json",
     "api/market/series/USDAUD.range-1y.json",
@@ -153,6 +154,7 @@
     "api/research/comparison.window-126.json",
     "api/research/comparison.window-252.json",
     "api/research/comparison.window-63.json",
+    "api/research/timing.json",
     "api/status.json"
   ],
   "requests": {
@@ -160,6 +162,8 @@
     "/status": "api/status.json",
     "/market/ticker": "api/market/ticker.json",
     "/narrative/status": "api/narrative/status.json",
+    "/briefing/operations": "api/briefing/operations.json",
+    "/research/timing": "api/research/timing.json",
     "/news": "api/news.json",
     "/overview?window=126&model=ols": "api/overview.model-ols.window-126.json",
     "/narrative/daily?window=126&model=ols": "api/narrative/daily.model-ols.window-126.json",

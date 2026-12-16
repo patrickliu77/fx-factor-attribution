@@ -21,7 +21,7 @@ function en() {
   <h1>Reading a daily FX move</h1>
   <p class="lede">The dashboard splits a currency's daily return into factor contributions and a residual. This page follows the calculation from market observations to attribution, news context and the daily briefing.</p>
   <p class="method__meta">Six USD pairs <span>Daily log returns</span><span>Default: OLS, 126 days</span></p>
-  <p class="method__meta">Calculation revision: 2026-09-04.fold-local-cv-pca</p>
+  <p class="method__meta">Calculation revision · 2026-12-14.fx-quality-asof</p>
 </header>
 
 <section class="method__section">
@@ -84,6 +84,14 @@ ${figure('lasso','en','03','The retained variables here are illustrative. The se
 <p>A distance state starts after two consecutive days above the pair's trailing 95th percentile and ends after two consecutive days back below the threshold. Ridge divergence and Lasso reselection can appear together. Lasso abstention is shown separately with the length of the current run; those dates are excluded from the Lasso distance quantile sample. Insufficient history is reported as unavailable.</p>
 <p>Agreement describes sensitivity to the estimator. A stable allocation can still omit relevant variables. The badge leaves the system health colour unchanged.</p>
 <p>The research page compares saved OLS, Ridge and post-Lasso results on dates that are final and available for all three. It shows residual MAE and RMSE, absolute factor-allocation differences from OLS, and Lasso selection changes for the latest 252 shared observations and full shared history. Smaller residuals indicate closer reconstruction on those dates. Realised factors and revised historical data enter this comparison, so it does not establish forecast performance. Lasso also uses a wider factor menu.</p>
+<p><a href="#/checks">Model checks ↗</a> compares aligned OLS with extra lags. Each rolling fit ends before the return being explained. The inputs can include realised same-day factors, quotes carried through a holiday and later revisions. A strong fit alone cannot establish causality or a tradable forecast.</p>
+<p>A close more than 1% beyond the reported daily range or a reviewed suspect quote is quarantined. Both returns using it leave the model and baskets. The FX calendar stays intact. External data use the latest observation on or before each session, followed by the pair's offset. <a href="#/checks/blend/USDMXN">USD/MXN weighting example ↗</a></p>
+<details class="method__detail"><summary>What does adding yesterday's factors change?</summary>
+<p>\[ y_t = \widehat\beta^\top x_t + \widehat\gamma^\top x_{t-1} + r_t. \]</p>
+<p>The timing study aligns the raw series first. Where a US close already enters one FX session late, the additional lag reaches back two sessions. The two-day test adds a second lag, and the five-day test also adds the mean of lags three through five. Every variant including the baseline requires six consecutive complete, confirmed observations. Each fit uses the preceding 126 eligible rows. This replay uses one saved input vintage, so the baseline can differ from previously frozen results.</p>
+<p>We compare root mean squared errors in log basis points on the same dates. The score \(1-\sum_t r_t^2/\sum_t y_t^2\) uses zero as a reference. A negative number indicates greater loss than the reference. Paired 21-observation blocks of saved errors give descriptive intervals without refitting or adjusting for repeated comparisons.</p>
+<p>The separate close-time study averages signed contributions from two regressions on shared confirmed dates. The alternative uses no delay when both legs were delayed and one session for both legs otherwise. The FX baskets keep the current date. The USD/MXN comparison was developed after inspecting the data. Its forward check records the first result for the latest newly confirmed close on each full live run, up to 126 distinct closes. The comparison cannot change the production settings.</p>
+</details>
 <details class="method__detail"><summary>PCA and model health</summary>
 <p>PCA is retained as a check on market structure. Open the folded PCA view on the Attribution page to see how concentrated the six currencies' common variation is, and how closely dollar and carry follow it. This view uses the selected training window, independently of the regression model and return period.</p>
 <p>For the largest eigenvalue of the standardised return correlation matrix, the PC1 variance share is \(\lambda_1/\sum_j\lambda_j\). It measures concentration inside the historical window. It does not measure the fraction of today's return explained.</p>
@@ -159,7 +167,7 @@ function zh() {
   <h1>一天的汇率变动，如何分解</h1>
   <p class="lede">仪表盘将每日汇率收益拆成各因子贡献与残差。这一页从市场数据开始，说明归因如何计算、新闻如何提供背景，以及每日简报怎样生成与发送。</p>
   <p class="method__meta">六组美元汇率 <span>日对数收益</span><span>默认：OLS，126 日</span></p>
-  <p class="method__meta">计算版本：2026-09-04.fold-local-cv-pca</p>
+  <p class="method__meta">计算版本 · 2026-12-14.fx-quality-asof</p>
 </header>
 
 <section class="method__section">
@@ -222,6 +230,14 @@ ${figure('lasso','zh','03','图中的保留变量仅作示意。变量选择与�
 <p>距离连续两天超过自身历史滚动 95 分位时进入偏离状态，连续两天回到阈值内时退出。Ridge 偏离与 Lasso 换因子可以并列。Lasso 选择集为空时单列“弃权”，附当前连续天数；这些日期从 Lasso 距离的分位样本中剔除。历史不足时显示不可用。</p>
 <p>一致性反映归因对估计方法的敏感程度。三路接近时，共同遗漏的变量仍可能影响结果。徽标独立展示，不改变系统健康状态的颜色。</p>
 <p>研究页在三种模型共同拥有的已确认日期上比较 OLS、Ridge 与 post-Lasso。最近 252 个共有观测和完整共有历史分别列出残差 MAE、RMSE、相对 OLS 的因子分配差异，以及 Lasso 选集变动率。残差较小表示在这些日期还原波动更接近。比较使用当日实际因子和经过修订的历史数据，预测能力仍需独立检验。Lasso 还使用了更宽的候选因子菜单。</p>
+<p><a href="#/checks">模型检验 ↗</a> 将对齐后的 OLS 与加入滞后项的模型比较。训练窗口在目标日之前结束，但因子可能包含当日已实现的变动、假日沿用的报价和后续修订。拟合程度无法证明因果关系或可交易的预测能力。</p>
+<p>收盘价超出日线区间超过 1%，或经交叉核查存在疑点时，模型和货币篮子会同时排除用到该报价的两笔收益，保留原交易日历。外部因子先匹配截至当日最近的观测，再应用各币种的偏移。<a href="#/checks/blend/USDMXN">USD/MXN 权重示例 ↗</a></p>
+<details class="method__detail"><summary>加入昨天的因子会怎样？</summary>
+<p>\[ y_t = \widehat\beta^\top x_t + \widehat\gamma^\top x_{t-1}+ r_t. \]</p>
+<p>先对齐行情时点，再向前取滞后项。原本后移一期的美国收盘数据，在第一阶滞后中实际回看两期。二阶实验再加入前两期的值，五阶实验进一步加入第三至第五期均值。基准与各对照均要求连续六行完整且已确认，每次用此前 126 个合格观测估计。检验使用单一存档版本重算，因此可能与历史已冻结的结果不同。</p>
+<p>在相同日期上比较残差的均方根误差，单位为对数基点。分数 \(1-\sum_t r_t^2/\sum_t y_t^2\) 以零收益为基准，负值表示误差比每天都填零更大。区间来自对两组既有误差同步抽取连续 21 个观测的样本块，未在每次抽样中重新拟合，也未校正多重比较。</p>
+<p>时点组合单独使用两种对齐方式都已确认的共同日期，分别拟合后将带符号贡献等权平均。如果原来两边均后移一期，备选两边均不后移，否则两边均后移一期。外汇组合仍用当期数据。USD/MXN 的组合方案来自事后探索。后续观察仅在每次完整实时任务中记录最新确认日的首份结果，满 126 个不同日期后公布比较，不会自动切换模型。</p>
+</details>
 <details class="method__detail"><summary>PCA 与模型健康检查</summary>
 <p>保留 PCA 的目的是检查市场共同结构。归因页的折叠区域展示六个货币的变化有多集中，以及美元、套息篮子与这种结构是否贴合。这里沿用所选训练窗口，回归模型与收益区间不会改变 PCA。</p>
 <p>标准化收益相关矩阵的最大特征值为 \(\lambda_1\)，PC1 的方差占比为 \(\lambda_1/\sum_j\lambda_j\)。它描述历史窗口内面板变化的集中程度，不能当作当天收益的解释份额。</p>

@@ -74,10 +74,12 @@ export function priceScale(values, count = 5) {
 /* The x-axis labels also live in HTML; this only supplies the candidate dates */
 export function xLabels(dates, count = 6) {
   if (!dates.length) return [];
-  if (dates.length <= count) return dates.map(shortDate);
+  const format = Date.parse(dates.at(-1))-Date.parse(dates[0]) > 300*86400000
+    ? day => day.slice(0,7) : shortDate;
+  if (dates.length <= count) return dates.map(format);
   const out = [];
   for (let i = 0; i < count; i++) {
-    out.push(shortDate(dates[Math.round((i * (dates.length - 1)) / (count - 1))]));
+    out.push(format(dates[Math.round((i * (dates.length - 1)) / (count - 1))]));
   }
   return out;
 }
@@ -86,7 +88,7 @@ export function xLabels(dates, count = 6) {
 export function priceOption(data, scale) {
   const C = tokens();
   const color = data.direction >= 0 ? C.up : C.down;
-  const digits = scale.digits;
+  const digits = data.digits ?? (scale.digits+1);
   return {
     animation: false,
     // The plot fills the container: the HTML-side ticks divide the container height
@@ -94,6 +96,7 @@ export function priceOption(data, scale) {
     grid: { left: 0, right: 0, top: 0, bottom: 0, containLabel: false },
     tooltip: {
       trigger: "axis",
+      confine: true, transitionDuration: 0,
       backgroundColor: C.raise,
       borderColor: C.line,
       borderWidth: 1,
@@ -101,7 +104,7 @@ export function priceOption(data, scale) {
       textStyle: { color: C.text, fontSize: 12, fontFamily: C.mono },
       formatter: (ps) => {
         const p = ps[0];
-        const val = p.data == null ? "n/a" : Number(p.data).toFixed(digits + 1);
+        const val = p.data == null ? "n/a" : Number(p.data).toFixed(digits);
         return `<span style="color:${C.mute}">${p.axisValue}</span>  <b>${val}</b>`;
       },
     },
@@ -115,15 +118,16 @@ export function priceOption(data, scale) {
       type: "value", min: scale.min, max: scale.max,
       axisLine: { show: false }, axisTick: { show: false },
       axisLabel: { show: false },
-      splitNumber: scale.ticks.length - 1,
+      interval: (scale.max-scale.min)/(scale.ticks.length-1),
       splitLine: { lineStyle: { color: C.grid } },
     },
     series: [{
       type: "line", data: data.values, showSymbol: false, smooth: false,
-      lineStyle: { color, width: 1.8 },
+      lineStyle: { color, width: 1.7 },
+      itemStyle: { color },
       areaStyle: {
         color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-          { offset: 0, color: alpha(color, 0.26) },
+          { offset: 0, color: alpha(color, 0.17) },
           { offset: 1, color: alpha(color, 0) },
         ]),
       },
