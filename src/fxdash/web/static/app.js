@@ -10,7 +10,7 @@ import * as CH from "./charts.js";
 import { comparisonShell, bindComparison } from "./comparison.js";
 import { bindTiming } from "./timing.js";
 import { methodologyHtml } from "./methodology.js";
-import { researchHtml, researchOptions, bindHistory } from "./research.js";
+import { researchHtml, researchOptions, historyOptions, bindHistory } from "./research.js";
 import { structureShell, structureHtml, structureOptions } from "./structure.js";
 import { rankedContributions, residualFlag } from "./presentation.js";
 import { driversHtml } from "./context.js";
@@ -45,6 +45,7 @@ const state = {
   compare: {range:"6m", pair:null, sort:{key:"change",direction:-1}},
   checks: {arm:"lag1", period:"all", pair:"USDNOK", weight:50, showMix:false},
   historyDate: {},
+  historySelection: {},
   openPair: null,
   focusPair: null,
   openStory: null,
@@ -1604,7 +1605,7 @@ async function pageAttribution(view, isCurrent, context) {
     </table>
   </details>` : "";
   const body = rows.map((r) => `<div class="attrrow">
-      <div class="name"><a href="#/research/${r.pair}"><i style="background:var(--${r.pair})"></i>${esc(label(r.pair))} ↗</a></div>
+      <div class="name"><a href="#/research/${r.pair}/${context.period}"><i style="background:var(--${r.pair})"></i>${esc(label(r.pair))} ↗</a></div>
       <div class="num r" style="color:${dirColor(r.y_bp)}">${fmtBp1(r.y_bp)}</div>
       ${divergingRow(r, order, half)}
       <div class="num r attrresidual" data-label="${esc(t("res"))}">${fmtBp1(r.residual_bp)}</div>
@@ -1745,29 +1746,43 @@ async function pageResearch(view, pair, isCurrent, context) {
     api(`/research/comparison?window=${context.window}`).catch(() => null),
   ]);
   if (!isCurrent()) return;
-  commitView(view, researchHtml(data, label(pair), controls(context), comparison), context);
+  const requested = context.route.match(/^\/research\/USD[A-Z]{3}\/(1|5|21|63|all)$/);
+  if (requested && context.route !== shownContext?.route) {
+    state.historySelection[pair] = {size:requested[1]==="all"?0:Number(requested[1])};
+    state.historyDate[pair]=null;
+  }
+  commitView(view, researchHtml(data, label(pair), controls(context), comparison, state.meta.pairs), context);
   bindControls(view);
   if (!data.dates.length) return;
   const factorSelect = view.querySelector('#beta-factor');
   if ([...factorSelect.options].some(option => option.value === context.restore?.factor)) factorSelect.value = context.restore.factor;
-  let index = data.dates.indexOf(state.historyDate[pair]);
-  if (index < 0) index = data.dates.length-1;
-  const draw = key => {
-    const options = researchOptions(data,factorSelect.value,index);
-    if (key) {
-      charts.get("research:"+key)?.setOption(options[key],true);
-      return;
-    }
-    for (const [id, option] of Object.entries(options))
-      mount(view.querySelector(`[data-research="${id}"]`), option, "research:"+id);
+  const end = state.historyDate[pair];
+  const index = end ? Math.max(0,data.dates.findLastIndex(day=>day<=end)) : data.dates.length-1;
+  const selection = state.historySelection[pair] ??= {size:1};
+  view.querySelector("#research-pair").onchange = e => {
+    const next = e.target.value;
+    if (!state.meta.pairs.includes(next)) return;
+    state.historySelection[next] = {...selection};
+    state.historyDate[next] = state.historyDate[pair];
+    location.hash = "/research/"+next;
   };
-  factorSelect.onchange = () => draw("beta");
-  draw();
-  bindHistory(view,data,index,i => {
-    index = i;
+  const draw = (id, option) => {
+    const key = "research:"+id, chart = charts.get(key);
+    if (!option) {
+      if (chart) { chart.dispose(); charts.delete(key); }
+    } else if (chart) {
+      if (chart.getWidth() !== chart.getDom().clientWidth) chart.resize();
+      chart.setOption(option,true);
+    } else mount(view.querySelector(`[data-research="${id}"]`), option, key);
+  };
+  bindHistory(view,data,index,selection,(i,summary) => {
     state.historyDate[pair] = i === data.dates.length-1 ? null : data.dates[i];
-    draw("contribution");
+    const options = historyOptions(data,summary);
+    draw("contribution",options.contribution);
+    draw("path",options.path);
   });
+  factorSelect.onchange = () => draw("beta",researchOptions(data,factorSelect.value).beta);
+  for (const [id,option] of Object.entries(researchOptions(data,factorSelect.value))) draw(id,option);
 }
 
 async function pageChecks(view,isCurrent,context) {
@@ -1784,12 +1799,12 @@ async function pageChecks(view,isCurrent,context) {
     return;
   }
   if (!isCurrent()) return;
-  const demo = context.route.match(/^\/checks\/blend\/(USD[A-Z]{3})$/);
-  if (demo && shownContext?.route !== context.route && data.pairs?.[demo[1]]?.clocks) {
-    Object.assign(state.checks, {arm:"blend", period:"all", pair:demo[1], weight:50, showMix:true});
+  const demo = context.route.match(/^\/checks\/(blend|lag1|lag_external|shrink)\/(USD[A-Z]{3})$/);
+  if (demo && shownContext?.route !== context.route && data.pairs?.[demo[2]]) {
+    Object.assign(state.checks, {arm:demo[1], period:"all", pair:demo[2], weight:50, showMix:demo[1]==="blend"});
   }
   const meta = data.available ? marketStamp(data.as_of) +
-    `<p class="page-heading__basis">OLS / ${data.window} · ${esc(t("checks.basis"))}</p>` : "";
+    `<p class="page-heading__basis">${getLang()==="zh"?"OLS 基准":"OLS baseline"} / ${data.window} · ${esc(t("checks.basis"))}</p>` : "";
   commitView(view,`${pageHeading({title:t("nav.checks"),meta})}<article id="timing"></article>`,context);
   bindTiming(view,data,state.checks,{zh:getLang()==="zh",esc,t});
 }
@@ -1861,15 +1876,15 @@ async function render(options = {}) {
   viewFeedback = shownContext ? {kind: "loading", text: loadingText()} : null;
   syncNotices();
   try {
-    await renderRuntime();
+    // Select the endpoint convention once, then fetch independent header data
+    // alongside metadata. Keep quotes and the first render on the same snapshot.
+    await detectBuild();
     if (!isCurrent()) return;
-    if (!state.meta) {
-      const meta = await api("/meta");
-      if (!isCurrent()) return;
-      state.meta = meta;
-    }
-    await refreshResolvedHeader();
+    const [meta] = await Promise.all([
+      state.meta || api("/meta"), renderRuntime(), refreshResolvedHeader(),
+    ]);
     if (!isCurrent()) return;
+    state.meta = meta;
     if (!context.acceptingQuotes && !view.querySelector('[data-card]')) context.quoteSnapshot = state.quotes;
     if (state.meta.windows && !state.meta.windows.includes(state.window)) {
       state.window = state.meta.default_window || state.meta.windows[0];
@@ -1957,14 +1972,8 @@ window.addEventListener("resize", () => {
 window.addEventListener("hashchange", render);
 
 (async function start() {
-  try { await detectBuild(); } catch { /* The route shows a retryable error. */ }
-  const initialHeaderMode = build.mode;
   setLang(getLang());
   applyTheme(getTheme());
-  await renderTape();
-  await renderPulse();
-  renderBuilt();
-  headerMode = initialHeaderMode;
   await render();
   // Every five minutes: the live server may have new quotes and a new heartbeat
   // file; a static build has neither, so only the ages are recomputed there

@@ -109,13 +109,26 @@ PAIR_LABEL = {
     "USDNOK": "USD/NOK", "USDAUD": "USD/AUD", "USDMXN": "USD/MXN",
 }
 
-# chart time range -> number of trading-day rows. None means full history; ytd
-# is sliced by calendar year separately.
-RANGES = {
-    "1d": 2, "5d": 5, "1m": 21, "6m": 126,
-    "ytd": None, "1y": 252, "5y": 1260, "max": None,
-}
+RANGES = ("1d", "5d", "1m", "6m", "ytd", "1y", "5y", "max")
+_MONTHS = {"1m": 1, "6m": 6, "1y": 12, "5y": 60}
 INTRADAY_RANGES = {"1d"}  # daily data cannot draw intraday, frontend shows a placeholder
+
+
+def price_window(series: pd.Series, key: str) -> pd.Series:
+    """Include the base close. A return over five sessions needs six prices."""
+    if len(series) < 2 or key == "max":
+        return series
+    if key == "5d":
+        return series.iloc[-6:]
+    end = series.index[-1]
+    if key == "ytd":
+        anchor = pd.Timestamp(end.year - 1, 12, 31)
+    else:
+        anchor = end - pd.DateOffset(months=_MONTHS[key])
+    # A weekend or a holiday belongs to the preceding close. Short histories
+    # begin at the first price on file and never interpolate an artificial bar.
+    start = max(0, series.index.searchsorted(anchor, side="right") - 1)
+    return series.iloc[start:]
 
 
 def _nyse_holidays(years) -> set:
@@ -296,12 +309,7 @@ class MarketData:
             return {"available": False, "reason": "intraday_pending",
                     "range": range_key}
 
-        if range_key == "ytd":
-            year = series.index[-1].year
-            block = series[series.index >= pd.Timestamp(year=year, month=1, day=1)]
-        else:
-            n = RANGES.get(range_key)
-            block = series if n is None else series.iloc[-min(n, len(series)):]
+        block = price_window(series, range_key)
         if len(block) < 2:
             return {"available": False, "reason": "too_short", "range": range_key}
 
@@ -322,6 +330,28 @@ class MarketData:
             "chg_bp": _finite(((last / first) - 1.0) * 10000.0) if first else None,
             "direction": 0 if last == first else (1 if last > first else -1),
             "digits": 4,
+        }
+
+    def return_coverage(self, pair: str, dates: list[str], returns) -> dict | None:
+        """Cross-check the attribution calendar against independently cached quotes.
+
+        Diagnostic only. A missing regression row must never become a synthetic
+        zero or get folded into the residual of the following business day.
+        """
+        prices = self.levels.get(pair)
+        if prices is None or not dates:
+            return None
+        requested = pd.DatetimeIndex(dates)
+        ix = prices.index.get_indexer(requested)
+        valid = ix > 0
+        values = prices.to_numpy(dtype=float)
+        close_changes = np.log(values[ix[valid]]) - np.log(values[ix[valid]-1])
+        matches = np.zeros(len(dates), dtype=bool)
+        matches[valid] = np.isclose(close_changes, np.asarray(returns)[valid], rtol=0, atol=1e-9)
+        missing = prices.loc[dates[0]:dates[-1]].index.difference(requested)
+        return {
+            "skipped": missing.strftime("%Y-%m-%d").tolist(),
+            "unverified": requested[~matches].strftime("%Y-%m-%d").tolist(),
         }
 
     def ticker(self, now=None) -> dict:

@@ -3,19 +3,53 @@ import {shortDate, sparkObservation, tokens} from "./charts.js";
 
 const ranges = ["5d", "1m", "6m", "ytd", "1y", "5y", "max"];
 
-export function alignPrices(rows) {
-  const valid = rows.filter(row => sparkObservation(row));
+// Apply the horizon *after* intersecting calendars. In particular, a missing
+// midweek quote must not turn a five-session comparison into four returns.
+function windowStart(dates, range) {
+  if (range === "5d") return dates.length - 6;
+  if (range === "max") return 0;
+  const [year, month, day] = dates.at(-1).split("-").map(Number);
+  if (range === "ytd") return dates.findLastIndex(date => date < year+"-01-01");
+  const months = {"1m":1, "6m":6, "1y":12, "5y":60}[range];
+  const target = new Date(Date.UTC(year, month - 1 - months, 1));
+  target.setUTCDate(Math.min(day, new Date(Date.UTC(year, month - months, 0)).getUTCDate()));
+  const anchor = target.toISOString().slice(0,10);
+  return dates.findLastIndex(date => date <= anchor);
+}
+
+function recentRows(rows) {
+  const usable = rows.filter(row => sparkObservation(row));
+  const latest = Math.max(...usable.map(row => Date.parse(row.dates.at(-1))));
+  return usable.filter(row => latest - Date.parse(row.dates.at(-1)) <= 7*86400000);
+}
+
+export function alignPrices(rows, range = "max") {
+  const valid = recentRows(rows);
   if (!valid.length) return null;
   const maps = valid.map(row => new Map(row.dates.map((d, i) => [d, row.values[i]])));
-  const dates = valid[0].dates.filter(day => maps.every(prices => prices.has(day)));
-  if (dates.length < 2) return null;
+  const shared = valid[0].dates.filter(day => maps.every(prices => prices.has(day)));
+  if (shared.length < 2) return null;
+  const start = windowStart(shared,range);
+  const dates = shared.slice(Math.max(start,0));
   const lines = valid.map((row, i) => {
     const first = maps[i].get(dates[0]);
     const closes = dates.map(d => maps[i].get(d));
     const prices = closes.map(value => 100 * (value / first));
     return {pair: row.pair, last: closes.at(-1), digits: row.digits, closes, prices, change: prices.at(-1) - 100};
   });
-  return {dates, lines};
+  return {dates, lines, partial:start < 0};
+}
+
+export async function comparisonPrices(rows, range, load) {
+  const valid = recentRows(rows);
+  const result = alignPrices(valid,range);
+  if (!valid.length || range === "max" || (result && !result.partial)) return result;
+  // Fetch longer histories only when the individual price windows lack a
+  // shared base close. Keep a clearly marked partial view if offline.
+  const full = await Promise.all(valid.map(row => load(row.pair,"max").catch(() => null)));
+  if (full.some((row,i) => !sparkObservation(row) || row.pair !== valid[i].pair ||
+      row.dates.at(-1) !== valid[i].dates.at(-1))) return result;
+  return alignPrices(full,range);
 }
 
 export function comparisonShell({esc, t, zh}, state) {
@@ -190,14 +224,21 @@ export function bindComparison(view, pairs, state, load, helpers) {
     quotes.replaceChildren();
     const series = await Promise.all(pairs.map(pair => load(pair,range).catch(() => null)));
     if (!root.isConnected || ticket !== generation) return;
+    const aligned = await comparisonPrices(series,range,load);
+    if (!root.isConnected || ticket !== generation) return;
     root.removeAttribute("aria-busy");
-    data = alignPrices(series);
+    data = aligned;
     if (!data) {
       notice.textContent = zh ? "没有足够的共同报价日。" : "Too few shared observations.";
       reset.hidden = true;
       return;
     }
-    notice.textContent = data.lines.length < pairs.length ? (zh ? "部分行情缺失。" : "Some pairs missing.") : "";
+    const notes = [];
+    if (data.lines.length < pairs.length) notes.push(zh ? "部分行情缺失。" : "Some pairs missing.");
+    if (data.partial) notes.push((zh ? "可用行情始于 " : "Available from ")+data.dates[0]);
+    notice.textContent = notes.join(" ");
+    const active = root.querySelector('[data-horizon="'+range+'"]');
+    active.title = data.dates[0]+" – "+data.dates.at(-1);
     drawQuotes();
   }
   function drawQuotes() {

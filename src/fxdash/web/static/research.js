@@ -1,6 +1,7 @@
 // Research views read saved coefficients and contributions; no model fitting here.
 import { getLang, t } from './i18n.js';
 import { tokens } from './charts.js';
+import { periodSummary, periodCsv } from './period.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const copy = (en, zh) => getLang() === 'zh' ? zh : en;
@@ -8,33 +9,68 @@ const factorLabel = key => {
   const name = t('factor.'+key);
   return name === 'factor.'+key ? key : name;
 };
-const bp = x => x == null ? 'n/a' : `${x > 0 ? '+' : ''}${(x * 1e4).toFixed(1)}`;
+const signedBP = x => {
+  if (!Number.isFinite(x)) return '–';
+  const rounded = Number(x.toFixed(1));
+  return (rounded>0?'+':'')+rounded.toFixed(1);
+};
+const bp = x => signedBP(x == null ? null : x*1e4);
 const unit = f => f === 'dVIX' ? copy('VIX point','VIX 点') : f.startsWith('d')
   ? copy('yield percentage point','收益率百分点') : copy('log return','对数收益');
 
-export function researchHtml(data, label, controls, comparison = null) {
+export function researchHtml(data, label, controls, comparison = null, pairs = []) {
   if (!data.dates.length) return `<p class="empty">${copy('No observations for this selection.','当前选择没有观测。')}</p>`;
   const last = data.dates.length - 1;
   const panel = (key,title,note) => `<section class="research-panel"><h2 class="sec">${title}</h2><p class="stack-note">${note}</p><div class="research-chart" data-research="${key}"></div></section>`;
   return `<article class="research">
     <div class="between"><a class="card__research" href="#/attribution">← ${copy('Attribution','归因')}</a>
       <a class="study-link" href="#/checks">${copy("Test the lag assumptions","检验滞后假设")} ↗</a></div>
-    <header class="headrow"><div><h1 class="page">${esc(label)}</h1>
-      <p class="stack-note">${esc(data.dates[0])} – ${esc(data.dates[last])} · ${data.dates.length} ${copy('observations','个观测')}</p></div>${controls}</header>
+    <header class="headrow"><div class="research-identity">
+      <h1 class="page">${esc(label)}</h1>
+      <select id="research-pair" aria-label="${copy('Currency pair','货币对')}">${
+        pairs.map(p=>`<option value="${esc(p)}" ${p===data.pair?'selected':''}>${esc(p.slice(0,3)+'/'+p.slice(3))}</option>`).join('')}</select>
+      </div>${controls}</header>
     <section class="research-panel daily-history">
-      <header><h2 class="sec">${copy('Daily contributions','单日贡献')}</h2>
+      <header>
+        <div class="history-preset" role="group" aria-label="${copy('Observations','观测数')}">
+          ${[1,5,21,63,0].map(n=>`<button type="button" data-span="${n}">${n ? n+copy('D','日') : copy('All','全部')}</button>`).join('')}
+        </div>
         <div class="history-nav">
-          <button type="button" data-step="-1" aria-label="${copy('Previous close','上一交易日')}">←</button>
-          <select id="history-date" aria-label="${copy('Observation date','观测日期')}">${
+          <div class="history-dates">
+          <select id="history-from" aria-label="${copy('First observation','首个观测日')}">${
+            data.dates.map((d,i)=>`<option value="${i}">${esc(d)}</option>`).reverse().join('')}</select>
+          <span aria-hidden="true">–</span>
+          <select id="history-date" aria-label="${copy('Last observation','最后观测日')}">${
             data.dates.map((d,i)=>`<option value="${i}" ${last===i?'selected':''}>${esc(d)}</option>`).reverse().join('')}</select>
-          <button type="button" data-step="1" aria-label="${copy('Next close','下一交易日')}">→</button>
+          </div>
+          <div class="history-actions">
+          <div class="history-move">
+            <button type="button" data-step="-1" aria-label="${copy('Previous close','上一交易日')}">←</button>
+            <button type="button" data-step="1" aria-label="${copy('Next close','下一交易日')}">→</button>
+          </div>
+          <button type="button" data-step="final" title="${copy('End at the last confirmed observation','以最近确认日为终点')}" aria-label="${copy('End at the last confirmed observation','以最近确认日为终点')}">${copy('Confirmed','最近确认')}</button>
           <button type="button" data-step="end">${copy('Latest','最新')}</button>
+          <button type="button" class="period-export" aria-label="${copy('Download daily contributions as CSV','导出逐日贡献 CSV')}">↓ CSV</button>
+          </div>
         </div>
       </header>
       ${returnTimeline(data)}
       <div class="research-facts" aria-live="polite"></div>
-      <div class="research-chart" data-research="contribution"></div>
-      <p class="stack-note history-source"></p>
+      <div class="history-plots">
+        <div class="history-path" hidden>
+          <h2 class="sec"><span class="path-title">${copy('Cumulative return','累计收益')}</span> <small>${copy('log bp','对数基点')}</small></h2>
+          <div class="research-chart" data-research="path"></div>
+        </div>
+        <div class="history-bars">
+          <h2 class="sec"><span class="period-title"></span> <small>${copy('log bp','对数基点')}</small></h2>
+          <div class="research-chart" data-research="contribution"></div>
+        </div>
+      </div>
+      <div class="history-source"></div>
+      <details class="period-check" hidden>
+        <summary>${copy('Daily errors on confirmed observations','已确认观测的逐日误差')}</summary>
+        <div></div>
+      </details>
     </section>
     ${comparisonHtml(comparison, data.pair)}
     <section class="research-panel"><div class="between"><h2 class="sec">${copy('Sensitivity through time','敏感度如何变化')}</h2><label class="research-select">${copy('Factor','因子')} <select id="beta-factor">${data.factors.map(f=>`<option value="${esc(f)}">${esc(f)} (${unit(f)})</option>`).join('')}</select></label></div>
@@ -78,47 +114,181 @@ function returnTimeline(data) {
   }).join('');
   return `<div class="history-timeline">
     <div class="history-track">
+      <i class="history-band"></i>
       <svg viewBox="0 0 1000 54" preserveAspectRatio="none" aria-hidden="true">
         <path d="M0 27H1000" stroke="var(--line-2)"/>${bars}
       </svg>
       <input id="history-range" type="range" min="0" max="${n-1}" value="${n-1}" aria-label="${copy('Browse closes','浏览交易日')}">
     </div>
     <div class="between"><span>${esc(data.dates[0])}</span>
-      <span>${copy('Daily log return','单日对数收益')}</span><span>${esc(data.dates[n-1])}</span></div>
+      <span class="history-count"></span><span>${esc(data.dates[n-1])}</span></div>
   </div>`;
 }
 
-export function bindHistory(view, data, start, onChange) {
-  const box = view.querySelector('.daily-history');
-  const slider = box.querySelector('#history-range'), date = box.querySelector('#history-date');
-  const last = data.dates.length-1;
-  const show = i => {
-    i = Math.max(0,Math.min(last,i));
-    slider.value = date.value = String(i);
-    slider.setAttribute('aria-valuetext',data.dates[i]);
-    for (const b of box.querySelectorAll('[data-step]')) {
-      b.disabled = b.dataset.step === '-1' ? i===0 : i===last;
-    }
-    const rows = [[copy('Return','收益'),data.y[i]],[copy('Dollar & carry','美元与套息'),data.systematic[i]],
-      [copy('External','外部因子'),data.exogenous[i]],[copy('Residual','残差'),data.residual[i]]];
-    box.querySelector('.research-facts').innerHTML = rows.map(([name,value]) =>
-      `<span>${name} <b>${bp(value)} bp</b></span>`).join('') +
-      (data.provisional[i] ? `<span class="tag">${copy('PROVISIONAL','待确认')}</span>` : '');
-    const flags = data.stale_events?.find(e=>e.date===data.dates[i])?.flags || [];
-    const note = copy('Return = dollar and carry + external factors + residual. The residual includes the fitted intercept.',
-      '收益 = 美元与套息 + 外部因子 + 残差。残差含拟合截距。');
-    box.querySelector('.history-source').textContent = note + (flags.length ?
-      ' ' + copy('Carried quotes for ','沿用旧报价的项目有 ') + flags.join(', ') : '');
-  };
-  const update = i => { show(i); onChange(Number(slider.value)); };
-  slider.oninput = date.onchange = e => update(Number(e.target.value));
-  for (const b of box.querySelectorAll('[data-step]')) {
-    b.onclick = () => update(b.dataset.step==='end' ? last : Number(date.value)+Number(b.dataset.step));
+function carriedLabel(flag) {
+  const [key,leg] = flag.split(".");
+  if (leg) {
+    const tenor = key === "d2Y_DIFF" ? copy("short","短端") : copy("long","长端");
+    return copy((leg==="us"?"US ":"foreign ")+tenor+" yield",(leg==="us"?"美国":"海外")+tenor+"利率");
   }
-  show(start);
+  return factorLabel(key);
 }
 
-export function researchOptions(data, factor, last = data.dates.length - 1) {
+function scoreHtml(score) {
+  const values = [
+    [copy("Final observations","确认观测数"), score.n],
+    ["MAE",score.mae.toFixed(2)+" bp"],
+    ["RMSE",score.rmse.toFixed(2)+" bp"],
+    [copy("Zero-return RMSE","零收益基准 RMSE"),score.zero.toFixed(2)+" bp"],
+    [copy("Squared error reduction","平方误差降幅"),score.skill==null?"–":(100*score.skill).toFixed(1)+"%"],
+  ];
+  return `<dl>${values.map(([k,v])=>`<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>
+    <p>${copy("1 − Σ residual² / Σ return². Negative values mean that zero contributions gave smaller squared errors. This compares same-day reconstructions.",
+      "1 − Σ 残差² / Σ 收益²。负值表示把贡献全部设为零时，平方误差更小。这里只评估同期收益还原效果。")}</p>`;
+}
+
+export function bindHistory(view, data, start, selection, onChange) {
+  const box = view.querySelector('.daily-history');
+  const slider = box.querySelector('#history-range'), date = box.querySelector('#history-date');
+  const from = box.querySelector('#history-from'), band = box.querySelector('.history-band');
+  const plots = box.querySelector('.history-plots'), path = box.querySelector('.history-path');
+  const details = box.querySelector('.period-check'), download = box.querySelector('.period-export');
+  const last = data.dates.length-1;
+  const final = data.provisional.lastIndexOf(false);
+  const facts = box.querySelector('.research-facts');
+  const info = box.querySelector('.history-source');
+  let current;
+  const update = index => {
+    const i = Math.max(0,Math.min(last,index));
+    const size = selection.size;
+    let first = size === 0 ? 0 : Math.max(0,i-size+1);
+    if (size == null) {
+      first = data.dates.findIndex(d=>d>=selection.from);
+      if (first < 0 || first > i) first=i;
+      selection.from = data.dates[first];
+    }
+    slider.value = date.value = String(i);
+    from.value = String(first);
+    slider.setAttribute('aria-valuetext',data.dates[i]);
+    const extent = Math.max(1,last);
+    band.hidden = i === first;
+    band.style.left = 100*first/extent+"%";
+    band.style.width = 100*(i-first)/extent+"%";
+    for (const b of box.querySelectorAll('[data-step]')) {
+      b.disabled = ({'-1':i===0,'1':i===last,end:i===last,final:final<0 || i===final})[b.dataset.step];
+    }
+    box.querySelectorAll('[data-span]').forEach(b=>{
+      b.setAttribute("aria-pressed",String(size===Number(b.dataset.span)));
+      b.disabled=Number(b.dataset.span)>data.dates.length;
+    });
+    const count=i-first+1;
+    box.querySelector('.history-count').textContent = count+copy(count===1?" observation":" observations"," 个观测")+
+      (size>count?copy(" · shorter history"," · 历史不足"):"");
+    current=periodSummary(data,first,i);
+    download.disabled = !current;
+    plots.hidden = !current;
+    details.hidden = !current?.score;
+    if (!current) {
+      facts.textContent = copy("Incomplete or inconsistent contributions in this range.","所选区间存在缺失或无法加总的贡献值。");
+      info.replaceChildren();
+      onChange(i,null);
+      return;
+    }
+    const s=current;
+    const pct=Number((Math.expm1(s.actual)*100).toFixed(2));
+    const returnLabel=s.covered?copy('Return','收益')+' · '+(pct>0?'+':'')+pct.toFixed(2)+'%':copy('Saved returns','归因日收益');
+    const fields = [[returnLabel,s.actual],[copy('Dollar & carry','美元与套息'),s.systematic],
+      [copy('External','外部因子'),s.external],[copy('Residual','残差'),s.residual]];
+    facts.innerHTML=fields.map(([name,value])=>`<span>${name} <b>${bp(value)} <small>bp</small></b></span>`).join('');
+    const notes=[];
+    if (s.skipped.length) {
+      const message=copy('Saved dates only. No attribution on ','仅汇总已归因日。以下报价日没有归因记录 ');
+      notes.push(`<span class="pending-count">${message}${s.skipped.map(esc).join(', ')}</span>`);
+    }
+    if (s.unverified.length || !data.quote_coverage) {
+      notes.push(copy('Quote coverage unverified.','尚未核对完整报价。'));
+    }
+    if (s.provisional) notes.push(`<span class="pending-count">${s.provisional} ${copy('provisional','个待确认')}</span>`);
+    if (s.carriedDays) {
+      const flags=new Set(s.rows.flatMap(r=>r.flags));
+      notes.push(count===1 ? copy('Carried inputs · ','沿用前值 · ')+[...flags].map(f=>esc(carriedLabel(f))).join(copy(', ','、')) :
+        s.carriedDays+copy(s.carriedDays===1?' day with carried inputs':' days with carried inputs',' 日沿用部分前值'));
+    }
+    if (count===1 && i===last && s.provisional) notes.push(copy('Latest close awaits the next observation.','最新收盘待下一条观测确认。'));
+    info.innerHTML=notes.map(item=>`<span>${item}</span>`).join('');
+    if(s.score) details.querySelector('div').innerHTML=scoreHtml(s.score);
+    path.hidden=count===1;
+    box.querySelector('.path-title').textContent=s.covered?copy('Cumulative return','累计收益'):copy('Cumulative on saved dates','归因日累计收益');
+    plots.classList.toggle('is-period',count>1);
+    box.querySelector('.period-title').textContent=count===1?copy('Daily contributions','单日贡献'):copy('Factor totals','因子合计');
+    onChange(i,s);
+  };
+  slider.oninput = date.onchange = e => update(Number(e.target.value));
+  from.onchange = () => {
+    selection.size=null;
+    selection.from=data.dates[Number(from.value)];
+    update(Math.max(Number(from.value),Number(date.value)));
+  };
+  for (const b of box.querySelectorAll('[data-step]')) {
+    b.onclick = () => update(b.dataset.step==='end' ? last : b.dataset.step==='final' ? final :
+      Number(date.value)+Number(b.dataset.step));
+  }
+  for (const b of box.querySelectorAll('[data-span]')) b.onclick = () => {
+    selection.size = Number(b.dataset.span);
+    update(Number(date.value));
+  };
+  download.onclick=()=>{
+    if (!current) return;
+    const link=document.createElement("a");
+    link.href=URL.createObjectURL(new Blob([periodCsv(data,current)],{type:"text/csv;charset=utf-8"}));
+    link.download=[data.pair,data.model,data.window,data.dates[current.first],data.dates[current.last]].join("-")+".csv";
+    link.click();
+    setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+  };
+  update(start);
+}
+
+export function historyOptions(data, summary) {
+  if (!summary) return {};
+  const C=tokens();
+  const slim=window.innerWidth<=490;
+  const font=getComputedStyle(document.documentElement).getPropertyValue('--display');
+  const base = {animation:false, textStyle:{color:C.text,fontFamily:C.mono}};
+  const tip={confine:true,transitionDuration:0,backgroundColor:C.panel,borderColor:C.line,textStyle:{color:C.text,fontSize:12}};
+  const axis={type:'value',axisLabel:{hideOverlap:true,color:C.axis,fontSize:11},splitLine:{lineStyle:{color:C.grid}}};
+  const signed = data.factors.map(f=>({name:f,value:summary.contributions[f]}));
+  signed.push({name:copy('Residual','残差'),value:summary.residual});
+  const options = {
+    contribution:{...base,grid:{left:getLang()==='zh'?79:slim?102:115,right:slim?54:66,top:12,bottom:30},
+      tooltip:{...tip,trigger:'item',formatter:p=>`${esc(factorLabel(p.name))} · ${signedBP(p.value)} bp`},
+      xAxis:{...axis,splitNumber:slim?2:4},
+      yAxis:['left','right'].map(position=>({type:'category',position,data:signed.map(s=>s.name),inverse:true,
+        axisLabel:{color:position==='left'?C.mute:C.text,fontSize:slim?11:12,interval:0,
+          fontFamily:position==='left'?font:C.mono,
+          formatter:(name,i)=>position==='left'?factorLabel(name):bp(signed[i].value)},
+        axisTick:{show:false},axisLine:{show:false}})),
+      series:[{type:'bar',barMaxWidth:15,data:signed.map((s,i)=>({name:s.name,value:s.value*1e4,
+        itemStyle:{color:i===signed.length-1?C.res:data.factor_groups.systematic.includes(s.name)?C.sys:C.exo}}))}]},
+  };
+  if (summary.rows.length>1) {
+    const {dates,actual,explained,residual}=summary.trail;
+    const series = (name,values,color,style='solid') => ({type:'line',name,data:values,showSymbol:false,
+      symbolSize:5,lineStyle:{width:style==='solid'?2:1.6,color,type:style},itemStyle:{color}});
+    options.path={...base,
+      grid:{left:54,right:28,top:46,bottom:30},
+      legend:{left:0,top:0,itemHeight:8,itemWidth:16,textStyle:{fontFamily:font,color:C.text,fontSize:12}},
+      tooltip:{...tip,trigger:'axis',valueFormatter:v=>signedBP(v)+' bp'},
+      xAxis:{type:'category',data:dates,boundaryGap:false,axisTick:{show:false},axisLine:{show:false},
+        axisLabel:{fontSize:11,color:C.axis,hideOverlap:true,formatter:s=>s.slice(5),showMinLabel:true,showMaxLabel:true}},
+      yAxis:{...axis,splitNumber:5},
+      series:[series(copy('Actual','实际'),actual,C.sys),
+        series(copy('Explained','解释值'),explained,C.exo),series(copy('Residual','残差'),residual,C.res,'dashed')],
+    };
+  }
+  return options;
+}
+
+export function researchOptions(data, factor) {
   const C = tokens();
   const base = {
     animation:false,
@@ -130,19 +300,7 @@ export function researchOptions(data, factor, last = data.dates.length - 1) {
     dataZoom:[{type:'slider',height:18,bottom:8,borderColor:C.line,textStyle:{color:C.mute}}],
   };
   const line = (name,values,color) => ({name,type:'line',data:values,showSymbol:false,connectNulls:false,lineStyle:{color,width:1.8},itemStyle:{color}});
-  const signed = data.factors.map(f=>({name:f,value:data.contributions[f][last]}));
-  signed.push({name:copy('Residual','残差'),value:data.residual[last]});
   const options = {
-    contribution:{...base,dataZoom:[],grid:{left:getLang()==='zh'?78:120,right:55,top:12,bottom:30},
-      tooltip:{...base.tooltip,trigger:'item',formatter:p=>`${esc(p.name)}: ${p.value == null ? 'n/a' : Number(p.value).toFixed(1)} bp`},
-      xAxis:{...base.yAxis,type:'value',name:'bp',scale:false,axisLabel:{hideOverlap:true,color:C.mute,fontSize:11}},
-      yAxis:['left','right'].map(position=>({type:'category',position,data:signed.map(s=>s.name),inverse:true,
-        axisLabel:{color:position==='left'?C.mute:C.text,fontSize:12,interval:0,
-          fontFamily:position==='left'?getComputedStyle(document.documentElement).getPropertyValue('--display'):C.mono,
-          formatter:(name,i)=>position==='left'?factorLabel(name):bp(signed[i].value)},
-        axisTick:{show:false},axisLine:{show:false}})),
-      series:[{type:'bar',barMaxWidth:18,data:signed.map((s,i)=>({name:s.name,value:s.value==null?null:s.value*1e4,
-        itemStyle:{color:i===signed.length-1?C.res:data.factor_groups.systematic.includes(s.name)?C.sys:C.exo}}))}]},
     beta:{...base,series:[line(factor,data.betas[factor],C.accent)]},
     fit:{...base,legend:{top:0,textStyle:{color:C.mute}},grid:{...base.grid,top:40},series:[line(copy('Full model','全模型'),data.r2_full,C.sys),line(copy('External variables only','仅外部变量'),data.r2_exog,C.exo)]},
     residual:{...base,series:[{...line('z',data.residual_z,C.res),markLine:{silent:true,symbol:'none',lineStyle:{color:C.mute,type:'dashed'},data:[{yAxis:2},{yAxis:-2}]}}]},

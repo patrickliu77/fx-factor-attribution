@@ -34,7 +34,8 @@ PERIODS = {
     "all": (2012, None), "early": (2012, 2017), "middle": (2018, 2022),
     "recent": (2023, 2025), "latest": (2026, None),
 }
-ARMS = ("base", "lag1", "lag2", "lag5", "own", "prior", "external", "basket", "bounded", "intercept")
+ARMS = ("base", "lag1", "lag2", "lag5", "own", "prior", "external", "basket", "bounded",
+        "intercept", "lag_external", "shrink")
 
 
 def bounded_returns(returns):
@@ -99,6 +100,7 @@ def designs(s):
         "lag5": {**two, "lag35": s.lag35}, "own": {**now, "own": s.own},
         "prior": {"lag1": s.lag1}, "external": {"current": s.x[:, k:]},
         "basket": {"current": s.x[:, :k]}, "bounded": {"current": s.bounded},
+        "lag_external": {**now, "lag1": s.lag1[:, k:]}, "shrink": one,
     }
 
 
@@ -154,7 +156,10 @@ def fit_sample(sample, window, *, screen=False):
                         "stale": sample.stale[mask][window:]}, index=dates[window:])
     for arm, blocks in designs(sample).items():
         x = np.column_stack(list(blocks.values()))[mask]
-        contrib, alpha, ranks = walk(x, y, window)
+        # Only penalise the extra lag block, with the fixed penalty from the
+        # sensitivity study. The current factors and intercept remain free.
+        shrink_from = sample.x.shape[1] if arm == "shrink" else None
+        contrib, alpha, ranks = walk(x, y, window, shrink_from=shrink_from)
         out[arm] = y[window:] - contrib.sum(axis=1)
         out[arm+"_rank_loss"] = ranks < x.shape[1]
         if arm == "base":

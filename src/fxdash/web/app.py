@@ -330,6 +330,10 @@ def create_app(output_dir: Path | None = None,
                 exogenous=clean_list(combo.exogenous[lo:hi]),
                 provisional=[bool(v) for v in combo.provisional[lo:hi]],
             )
+            if s.market is not None and observations is not None:
+                out["quote_coverage"] = s.market.return_coverage(
+                    pair, out["dates"], combo.y[lo:hi]
+                )
         if "r2" in wanted:
             out.update(
                 r2_full=clean_list(combo.r2_full[lo:hi]),

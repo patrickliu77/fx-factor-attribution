@@ -136,7 +136,8 @@ try {
     assert.equal(data.available,true);
     assert.ok(!JSON.stringify(data).includes("input_sha256"));
     const arms = await page.locator("#study-arm option").evaluateAll(nodes => nodes.map(x=>x.value));
-    assert.equal(arms.length,10);
+    assert.equal(arms.length,12);
+    assert.ok(arms.includes("shrink") && arms.includes("lag_external"));
     for (const arm of width===1440?arms:["lag1","blend"]) {
       await page.selectOption("#study-arm",arm);
       const periods = await page.locator("[data-epoch]").evaluateAll(nodes=>nodes.map(x=>x.dataset.epoch));
@@ -162,6 +163,15 @@ try {
     const actual = parseFloat(total.pop());
     assert.ok(Math.abs(total.reduce((a,b)=>a+parseFloat(b),0)-actual)<.05);
     assert.ok(Math.abs(actual-data.pairs.USDMXN.clocks.periods.all.observed)<.0051);
+    await page.selectOption("#study-arm","lag1");
+    await page.locator('[data-epoch="all"]').click();
+    await page.locator('[data-study-pair="USDMXN"]').click();
+    await page.locator('[data-lag="shrink"][data-span-key="all"]').click();
+    assert.equal(await page.inputValue("#study-arm"),"shrink");
+    const shrink = data.pairs.USDMXN.periods.all.metrics.shrink;
+    assert.equal(Number(await page.locator('[data-study-pair="USDMXN"] span').nth(1).innerText()),
+      Number(shrink.rmse.toFixed(2)));
+    await capture("lag-controls");
     await page.goto(base+"/#/checks/blend/USDMXN");
     const weight = page.locator("#mix-weight");
     await weight.waitFor({timeout:8000});

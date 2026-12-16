@@ -12,7 +12,10 @@ from pydantic import BaseModel, ConfigDict, Field
 from ..config import DEFAULT_WINDOW, MODEL_REVISION, OFFSETS, PAIRS, baseline_factors
 
 Period = Literal["all", "early", "middle", "recent", "latest", "screen"]
-Arm = Literal["base", "lag1", "lag2", "lag5", "own", "prior", "external", "basket", "bounded", "intercept"]
+Arm = Literal["base", "lag1", "lag2", "lag5", "own", "prior", "external", "basket", "bounded",
+              "intercept", "lag_external", "shrink"]
+_ARMS = frozenset(Arm.__args__)
+_LEGACY_ARMS = _ARMS - {"lag_external", "shrink"}
 Part = Literal["current", "lag1", "lag2", "lag35", "own", "alpha", "residual"]
 
 
@@ -118,12 +121,19 @@ class Report(Public):
                 or any(row.pair not in PAIRS or row.date > self.as_of for row in self.events)
                 or any(row.pair not in PAIRS for row in self.quarantine)):
             return False
+        # Accept complete earlier timing-1 snapshots. Never mix variants
+        # across pairs or periods within a single comparison.
+        expected_arms = None
         for name, pair in self.pairs.items():
             if pair.factors != baseline_factors(name) or "all" not in pair.periods:
                 return False
             for span in pair.periods.values():
+                if expected_arms is None:
+                    expected_arms = frozenset(span.metrics)
+                    if expected_arms not in (_ARMS, _LEGACY_ARMS):
+                        return False
                 if (not span.trained_through < span.end <= self.as_of
-                        or set(span.metrics) != set(Arm.__args__)
+                        or span.metrics.keys() != expected_arms
                         or span.metrics.keys() != span.parts.keys()
                         or any(not math.isclose(sum(parts.values()), span.observed_bp, abs_tol=1e-5)
                                for parts in span.parts.values())):

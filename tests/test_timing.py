@@ -144,6 +144,50 @@ def report(synthetic_raw, _cache):
     return copy.deepcopy(_cache)
 
 
+def test_selective_lags_match_direct_training_equations(synthetic_raw):
+    """Both controls train on exactly the baseline sample, including the cutoff."""
+    pair = "USDMXN"
+    panel = build_pair_panel(pair, synthetic_raw)
+    r = synthetic_raw.fx_returns
+    s = study.make_sample(pair, panel, r, study.bounded_returns(r))
+    n = 126
+    path = study.fit_sample(s, n)
+    k = s.x.shape[1]
+    for arm, lag in [("shrink", s.lag1), ("lag_external", s.lag1[:, 2:])]:
+        full = np.column_stack((s.x, lag))
+        for i in (n, len(s.dates)-1):
+            x, y = full[i-n:i], s.y[i-n:i]
+            sd = x.std(axis=0)
+            z = (x - x.mean(axis=0)) / sd
+            if arm == "shrink":
+                penalty = np.diag([0.] * k + [n] * k)
+                beta = np.linalg.solve(z.T @ z + penalty, z.T @ (y-y.mean())) / sd
+            else:
+                beta = np.linalg.lstsq(z, y-y.mean(), rcond=None)[0] / sd
+            row = path.loc[s.dates[i]]
+            assert row.trained_through == s.dates[i-1]
+            assert row[arm + "_current"] == pytest.approx(full[i,:k] @ beta[:k])
+            assert row[arm + "_lag1"] == pytest.approx(full[i,k:] @ beta[k:])
+            assert row[arm] == pytest.approx(s.y[i] - full[i] @ beta)
+
+
+def test_previous_timing_reports_work_but_mixed_arms_do_not(tmp_path, report):
+    h, day = "e"*64, "2021-07-31"
+    s = SimpleNamespace(output_dir=tmp_path, date_last=day, data_version="v",
+                        manifest={"input_archive": {"sha256": h}, "end": day,
+                                  "model_revision": MODEL_REVISION})
+    spans = [period for pair in report["pairs"].values() for period in pair["periods"].values()]
+    for i, span in enumerate(spans):
+        for field in ("metrics", "parts"):
+            for arm in ("shrink", "lag_external"):
+                del span[field][arm]
+        if i == 0:
+            study.save_report(tmp_path, report, capture_hash=h, as_of=day)
+            assert not timing_report(s)["available"]
+    study.save_report(tmp_path, report, capture_hash=h, as_of=day)
+    assert timing_report(s)["available"]
+
+
 def test_clock_models_share_targets_and_close(synthetic_raw, report):
     for name in PAIRS:
         clocks = report["pairs"][name]["clocks"]
