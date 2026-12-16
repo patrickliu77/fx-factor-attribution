@@ -5,33 +5,40 @@ returns on six USD pairs into currency baskets, external market factors and a
 residual. It fits **54 rolling specifications** across six pairs, three training
 windows and three estimators. The main view uses **126-observation OLS**.
 
-[Published demo](https://patrickliu77.github.io/fx-factor-attribution/) ·
+[Open dashboard](https://patrickliu77.github.io/fx-factor-attribution/#/fx) ·
 [Local setup](#running-locally) · [Model checks](#model-checks) ·
 [中文模型讲义](docs/INTERVIEW_CN.md)
 
-> **Which version am I seeing?** This README describes `main`. The
-> [GitHub Pages build record](https://patrickliu77.github.io/fx-factor-attribution/build.json)
-> identifies the deployed snapshot. On 15 December 2026 the demo still served
-> the 19 September build with attribution through 18 September. Run the current
-> source locally for the linked charts, compact table and December model checks.
-> Pushing to `main` does not republish the demo.
+**15 December 2026** · The published snapshot contains 229,284 daily attribution
+records, including 72 provisional records. All six pairs have provisional results
+for 15 December. The USD/MXN timing study uses confirmed observations through
+14 December. [Check the current build](https://patrickliu77.github.io/fx-factor-attribution/build.json).
 
-## Exploring the local dashboard
+[![Six-month dollar performance and daily attribution for six pairs on 15 December 2026](docs/images/fx-overview-2026-12-15.png)](https://patrickliu77.github.io/fx-factor-attribution/#/fx)
+
+## Explore the dashboard
 
 | View | What to inspect |
 |---|---|
-| FX · `#/fx` | Compare percentage returns from the first shared close. Switch to **100** for indexed levels. Hover over the chart or focus it and use the arrow keys to read the same date across pairs. Select a row to isolate its line. |
-| Daily attribution · `#/fx` | Switch between price cards and a compact table. The table starts with the largest absolute residual. Group columns sort by magnitude and retain the sign. The browser remembers the layout. |
-| Attribution · `#/attribution` | Select 1, 5 or 21 observations, a training window and an estimator. Click a legend entry to compare one contribution across all pairs on a common zero line. Click again to restore the full breakdown. |
-| Pair research · `#/research/USDMXN` | Walk through up to 252 observations. Inspect signed contributions, carried inputs, provisional flags, coefficient paths, training R², residuals and estimator comparisons. |
-| Model checks · `#/checks` | Review screened quotes, compare lag specifications on matched dates and export CSV results. Open `#/checks/blend/USDMXN` to vary the weight on alternative timing. |
-| News · `#/news` | Inspect saved notes, sources and any available briefing editions. Text generation, audio, publication and email have separate setup and delivery states. |
-| Methodology · `#/methodology` | Look up factor definitions, alignment assumptions, model fitting and source conventions in English or Chinese. |
+| [FX](https://patrickliu77.github.io/fx-factor-attribution/#/fx) | Compare percentage returns or indexed levels. Hover or use the arrow keys to read a shared date. Select a pair to isolate its line. |
+| [Daily attribution](https://patrickliu77.github.io/fx-factor-attribution/#/fx) | Switch between cards and a table sorted by absolute residual. Group columns sort by magnitude and retain the sign. |
+| [Attribution](https://patrickliu77.github.io/fx-factor-attribution/#/attribution) | Select 1, 5 or 21 observations, a window and an estimator. Click a legend entry to isolate a contribution across pairs. |
+| [Pair research](https://patrickliu77.github.io/fx-factor-attribution/#/research/USDMXN) | Step through up to 252 observations to inspect inputs, flags, coefficients, training R², residuals and estimator comparisons. |
+| [Model checks](https://patrickliu77.github.io/fx-factor-attribution/#/checks) | Review screened quotes, compare lags on matched dates, adjust [USD/MXN timing weights](https://patrickliu77.github.io/fx-factor-attribution/#/checks/blend/USDMXN) and export CSV results. |
+| [News](https://patrickliu77.github.io/fx-factor-attribution/#/news) | Browse linked sources and saved editions. The latest audio briefing in this snapshot dates to 18 September 2026. |
+| [Methodology](https://patrickliu77.github.io/fx-factor-attribution/#/methodology) | Look up factor definitions, alignment assumptions, model fitting and source conventions in English or Chinese. |
 
 The comparison chart uses **simple percentage changes** over the selected range.
 The attribution panels use **log returns in basis points**. Changing the chart
 range leaves the daily attribution horizon unchanged. A provisional flag means a
 later input update can still change that record.
+
+<details>
+<summary>Five-day attribution across all six pairs · 9–15 December 2026</summary>
+
+[![Signed factor groups and residuals for the five trading days ending 15 December](docs/images/attribution-2026-12-15.png)](https://patrickliu77.github.io/fx-factor-attribution/#/attribution)
+
+</details>
 
 ## How it works
 
@@ -48,12 +55,12 @@ contribution[i,t]  = 10,000 × beta[i, through t−1] × factor_move[i,t]
 residual_bp[t]     = return_bp[t] − sum_i contribution[i,t]
 ```
 
-**Worked example.** On 11 December 2026, USD/MXN gained **118.10 log bp**
-in the fixed-timing arm of the [December study](docs/INTERVIEW_CN.md).
-Dollar and carry contributed **+87.24 bp**, external markets **−1.08 bp**
-and the residual **+31.94 bp**. The attribution adds up even when factors
-offset one another. The card's share for each group divides its absolute
-contribution by the sum of all three absolute contributions.
+**USD/MXN on 15 December 2026** fell **19.01 log bp** in the provisional
+[daily results](https://patrickliu77.github.io/fx-factor-attribution/#/research/USDMXN).
+The dollar and carry baskets contributed **+61.48 bp** and external markets
+**−1.65 bp**. The residual of **−78.84 bp** more than offset the positive
+basket contributions. The signed contributions add up to the observed return.
+The cards use absolute contributions to show group shares.
 
 ![The rolling training window ends before the attribution date.](src/fxdash/web/static/figures/timeline-en.svg)
 
@@ -112,6 +119,18 @@ NOK quote. A large move alone does not trigger removal. See the
 an older local history. Regular updates preserve final records.
 
 ## Model checks
+
+**What changed when we moved the external inputs back one session?** On
+3,871 matched USD/MXN dates through 14 December 2026, the baseline had a
+reconstruction RMSE of **65.12 bp**. Moving the external inputs back raised it
+to **68.54 bp**. Averaging the two daily estimates before scoring lowered it to
+**61.88 bp**. The FX baskets stayed on the same day in both fits.
+
+The equal blend lowered historical RMSE for three of six pairs. Only **1 of 126**
+planned USD/MXN forward observations had been recorded by 15 December.
+The daily dashboard still uses the original timing for each pair.
+
+[![USD/MXN timing weights, reconstruction errors and matched dates in the 15 December build](docs/images/model-checks-2026-12-15.png)](https://patrickliu77.github.io/fx-factor-attribution/#/checks/blend/USDMXN)
 
 The [timing study](docs/TIMING_DESIGN.md) asks whether lagged factors improve
 reconstruction. It scores held-out dates with realised factors from one archived
