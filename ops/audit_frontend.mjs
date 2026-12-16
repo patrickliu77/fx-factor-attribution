@@ -66,7 +66,7 @@ try {
         await page.locator('#view:not([aria-busy]) .attrrow').first().waitFor();
         assert.equal(await page.locator('.attrrow').count(),6);
         const displayed = await page.locator('.attrrow').evaluateAll(rows=>rows.map(r=>({
-          pair:r.querySelector('.name a').hash.split('/').at(-1),
+          route:r.querySelector('.name a').hash,
           y:Number(r.children[1].textContent.replace(/[^0-9.+-]/g,'')),
           residual:Number(r.children[3].textContent.replace(/[^0-9.+-]/g,'')),
         })));
@@ -77,7 +77,8 @@ try {
           return (await fetch(build.ok ? `api/attribution/weekly${params}.json` : `api/attribution/weekly?${query}`)).json();
         },{w,model,d});
         for (const shown of displayed) {
-          const saved=data.pairs.find(r=>r.pair===shown.pair);
+          const saved=data.pairs.find(r=>shown.route==='#/research/'+r.pair+'/'+d);
+          assert.ok(saved,`Expected an attribution link to the same pair and period: ${shown.route}`);
           assert.ok(Math.abs(shown.y-saved.y_bp)<.051,`${w}/${model}/${d}: y`);
           assert.ok(Math.abs(shown.residual-saved.residual_bp)<.051,`${w}/${model}/${d}: residual`);
         }

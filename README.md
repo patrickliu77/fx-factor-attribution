@@ -9,7 +9,7 @@ windows and three estimators. The main view uses **126-observation OLS**.
 [Local setup](#running-locally) · [Model checks](#model-checks) ·
 [中文模型讲义](docs/INTERVIEW_CN.md)
 
-**15 December 2026** · The published snapshot contains 229,284 daily attribution
+**Market data through 15 December 2026** · The 16 December build contains 229,284 daily attribution
 records, including 72 provisional records. All six pairs have provisional results
 for 15 December. The USD/MXN timing study uses confirmed observations through
 14 December. [Check the current build](https://patrickliu77.github.io/fx-factor-attribution/build.json).
@@ -23,15 +23,30 @@ for 15 December. The USD/MXN timing study uses confirmed observations through
 | [FX](https://patrickliu77.github.io/fx-factor-attribution/#/fx) | Compare percentage returns or indexed levels. Hover or use the arrow keys to read a shared date. Select a pair to isolate its line. |
 | [Daily attribution](https://patrickliu77.github.io/fx-factor-attribution/#/fx) | Switch between cards and a table sorted by absolute residual. Group columns sort by magnitude and retain the sign. |
 | [Attribution](https://patrickliu77.github.io/fx-factor-attribution/#/attribution) | Select 1, 5 or 21 observations, a window and an estimator. Click a legend entry to isolate a contribution across pairs. |
-| [Pair research](https://patrickliu77.github.io/fx-factor-attribution/#/research/USDMXN) | Step through up to 252 observations to inspect inputs, flags, coefficients, training R², residuals and estimator comparisons. |
+| [Pair research](https://patrickliu77.github.io/fx-factor-attribution/#/research/USDMXN/21) | Select dates within the last 252 observations. Compare cumulative actual and explained returns, inspect individual factors, or export daily rows to CSV. |
 | [Model checks](https://patrickliu77.github.io/fx-factor-attribution/#/checks) | Review screened quotes, compare lags on matched dates, adjust [USD/MXN timing weights](https://patrickliu77.github.io/fx-factor-attribution/#/checks/blend/USDMXN) and export CSV results. |
 | [News](https://patrickliu77.github.io/fx-factor-attribution/#/news) | Browse linked sources and saved editions. The latest audio briefing in this snapshot dates to 18 September 2026. |
 | [Methodology](https://patrickliu77.github.io/fx-factor-attribution/#/methodology) | Look up factor definitions, alignment assumptions, model fitting and source conventions in English or Chinese. |
 
-The comparison chart uses **simple percentage changes** over the selected range.
-The attribution panels use **log returns in basis points**. Changing the chart
-range leaves the daily attribution horizon unchanged. A provisional flag means a
-later input update can still change that record.
+**How to reconcile prices and attribution.** The price chart shows simple
+returns. Five sessions require six closes. YTD starts at the last shared close
+of the previous year. Month and year ranges use the last shared close on or
+before the calendar boundary. For [USD/MXN over five sessions](https://patrickliu77.github.io/fx-factor-attribution/#/research/USDMXN/5),
+the 8–15 December price change was −0.1689%. Adding the five daily log returns
+dated 9–15 December gives −16.91 bp. Convert with `100 × expm1(log_bp / 10000)`.
+
+The attribution chart sums saved rows, each using that day's rolling fit.
+The error panel scores only confirmed rows. A provisional observation can
+change on the next update. If a price has no matching attribution, the view
+flags the date and withholds the full-period percentage. For example, USD/MXN
+has a quote on 9 February 2026 but no attribution across the credit-series splice.
+
+<details>
+<summary>USD/MXN over 21 observations · cumulative returns and factor totals</summary>
+
+[![Cumulative USD/MXN return, explained component and residual with individual factor totals](docs/images/period-2026-12-15.png)](https://patrickliu77.github.io/fx-factor-attribution/#/research/USDMXN/21)
+
+</details>
 
 <details>
 <summary>Five-day attribution across all six pairs · 9–15 December 2026</summary>
@@ -120,6 +135,25 @@ an older local history. Regular updates preserve final records.
 
 ## Model checks
 
+**Did yesterday's factors help?** The answer depends on how many coefficients
+the model estimates and how strongly it regularises them. Here are the
+[USD/MXN lag tests](https://patrickliu77.github.io/fx-factor-attribution/#/checks/shrink/USDMXN)
+on 3,811 matched dates through 14 December 2026. All four fits retain the
+current factors and use the same preceding 126 eligible observations.
+
+| Additional inputs | RMSE (bp) | Change vs baseline (bp) | Paired 95% interval for change |
+|---|---:|---:|---:|
+| None | 65.35 | — | — |
+| All factors at t−1 | 65.85 | +0.51 | [−1.20, +2.33] |
+| External factors at t−1 | 64.98 | −0.37 | [−2.01, +1.36] |
+| All factors at t−1, with L2 shrinkage on lag coefficients only | 64.10 | −1.24 | [−2.20, −0.22] |
+
+Changes use unrounded errors. The shrinkage result varied over time. It raised
+RMSE by 1.15 bp in 2012–17 and lowered it by 3.30 bp in 2018–22. The controls
+are exploratory. The production fit has no extra lag block.
+
+[![Matched USD/MXN lag tests by period, with paired uncertainty intervals across all six pairs](docs/images/lag-check-2026-12-15.png)](https://patrickliu77.github.io/fx-factor-attribution/#/checks/shrink/USDMXN)
+
 **What changed when we moved the external inputs back one session?** On
 3,871 matched USD/MXN dates through 14 December 2026, the baseline had a
 reconstruction RMSE of **65.12 bp**. Moving the external inputs back raised it
@@ -130,7 +164,12 @@ The equal blend lowered historical RMSE for three of six pairs. Only **1 of 126*
 planned USD/MXN forward observations had been recorded by 15 December.
 The daily dashboard still uses the original timing for each pair.
 
-[![USD/MXN timing weights, reconstruction errors and matched dates in the 15 December build](docs/images/model-checks-2026-12-15.png)](https://patrickliu77.github.io/fx-factor-attribution/#/checks/blend/USDMXN)
+<details>
+<summary>Check the daily errors and adjust the timing weights</summary>
+
+[![USD/MXN timing weights, reconstruction errors and matched dates through 14 December](docs/images/model-checks-2026-12-15.png)](https://patrickliu77.github.io/fx-factor-attribution/#/checks/blend/USDMXN)
+
+</details>
 
 The [timing study](docs/TIMING_DESIGN.md) asks whether lagged factors improve
 reconstruction. It scores held-out dates with realised factors from one archived

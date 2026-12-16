@@ -75,6 +75,14 @@ These checks are exploratory and were added after seeing the lag comparison.
    unit-variance design this halves the lag coefficients. Separately restrict
    extra t−1 regressors to the external factors, omitting the two lagged FX
    baskets. Use the main study's shared dates and repeat with the shock screen.
+   The 16 December dashboard exposes these controls as `shrink` and
+   `lag_external`. Each training window estimates its own column means and
+   standard deviations before fitting. In the penalised fit the design gains
+   a diagonal block of √W only on the lag columns and zero responses for
+   those rows. Reported coefficients are back in factor units. Rank loss
+   for this arm refers to the augmented design. The interval draws use the
+   main lag comparison's shared seeds. Independent sensitivity runs use
+   their own bootstrap seed, so interval endpoints can differ slightly.
 4. Recheck the two-clock result on the six-row eligibility intersection of
    both alignments, with and without the shock screen. Compare descriptive
    paired intervals at block lengths 5, 21 and 63. No search for a winning block.
