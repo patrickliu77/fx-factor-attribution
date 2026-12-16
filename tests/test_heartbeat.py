@@ -166,6 +166,23 @@ def test_thresholds_are_the_ruled_ones():
     assert HEARTBEAT_CRIT_HOURS == 72
 
 
+@pytest.mark.parametrize("flag", ["--help", "-h"])
+def test_help_preserves_saved_run(flag, tmp_path, monkeypatch):
+    import fxdash.run as pipeline
+    import fxdash.status as st
+
+    monkeypatch.setattr(pipeline, "OUTPUT_DIR", tmp_path)
+    monkeypatch.setattr(st, "STATUS_PATH", tmp_path / "status.json")
+    log = tmp_path / "validation_log.jsonl"
+    st.STATUS_PATH.write_bytes(b'{"state":"green","model_revision":"saved"}')
+    log.write_bytes(b'{"event":"saved"}\n')
+    before = [p.read_bytes() for p in (st.STATUS_PATH, log)]
+    with pytest.raises(SystemExit) as result:
+        pipeline.main_guarded([flag])
+    assert result.value.code == 0
+    assert [p.read_bytes() for p in (st.STATUS_PATH, log)] == before
+
+
 def test_failed_run_writes_a_red_status(monkeypatch):
     """A failed run must leave a red status; the page must not stay on last time's green."""
     import fxdash.status as st

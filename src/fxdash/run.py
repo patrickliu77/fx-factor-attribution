@@ -442,6 +442,10 @@ def main_guarded(argv=None) -> int:
     try:
         return main(argv)
     except BaseException as exc:  # KeyboardInterrupt must leave a trace too
+        # argparse exits successfully for --help without starting a run.
+        # Preserve both the last run's status and its validation log.
+        if isinstance(exc, SystemExit) and exc.code in (None, 0):
+            raise
         try:
             from .status import build_status, write_status
 
