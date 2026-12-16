@@ -1,6 +1,8 @@
 // This view compares stored errors from the same dates. It never refits the model.
 const arms = {
   lag1: ["Add t−1 factors", "加入 t−1 因子"],
+  lag_external: ["Add external t−1 factors", "只加外部因子的 t−1 项"],
+  shrink: ["Shrink t−1 coefficients", "收缩 t−1 系数"],
   lag2: ["Add t−1 and t−2", "加入 t−1 和 t−2"],
   lag5: ["Add t−1, t−2 and mean of t−3…5", "再加入 t−3 至 t−5 的均值"],
   own: ["Add own return at t−1", "加入自身 t−1 收益"],
@@ -23,7 +25,9 @@ const blocks = {
 const num = (v,n=2) => Number.isFinite(v) ? v.toFixed(n) : "—";
 const signed = v => (v>0 ? "+" : "") + num(v);
 const pct = v => Number.isFinite(v) ? num(100*v,1)+"%" : "—";
-const band = ci => ci ? "[" + num(ci[0]) + ", " + num(ci[1]) + "]" : "—";
+// An interval narrowly above/below zero should not print a zero endpoint.
+const edge = x => x && Math.abs(x)<.005 ? x.toPrecision(2) : num(x);
+const band = ci => ci ? "[" + edge(ci[0]) + ", " + edge(ci[1]) + "]" : "—";
 const pairName = p => p.slice(0,3)+"/"+p.slice(3);
 
 export function timingRows(data, arm, period) {
@@ -78,7 +82,16 @@ export function bindTiming(view, data, state, {zh, esc, t}) {
     return;
   }
 
+  const variants = Object.entries(arms).filter(([key]) => timingRows(data,key,"all").length);
+  if (!variants.some(([key])=>key===state.arm)) state.arm="lag1";
+
   function context() {
+    if (state.arm === "lag_external") return L(
+      "Keep all current factors. Add one lag of rates, VIX and any pair-specific external factors. The FX baskets enter only once.",
+      "保留全部当期因子，给利差、VIX 和该货币的其他外部因子增加一期滞后。两个外汇组合只用当期值。");
+    if (state.arm === "shrink") return L(
+      "Use the same dates and inputs as the full t−1 test. Only the added lag coefficients receive an L2 penalty. The penalty is fixed at 1 on training MSE after standardising within each window.",
+      "与全量 t−1 实验使用相同日期和输入。在每个训练窗口内标准化，最小化训练均方误差加滞后系数的平方和。惩罚系数固定为 1，当期系数与截距不受惩罚。");
     if (state.arm === "blend") return L(
       "The test uses a fixed 50/50 split. Each alignment is fitted separately on the same dates. FX baskets stay at t.",
       "下表固定为 50/50。两种时点用相同日期分别回归，外汇组合都留在当期。");
@@ -97,6 +110,26 @@ export function bindTiming(view, data, state, {zh, esc, t}) {
     return L(
       "Lags follow close alignment. A US observation already shifted one session reaches back two sessions under t−1. The current factors remain in the model.",
       "先对齐收盘，再加滞后。已后移一天的美国数据在 t−1 项中回看两个观测期。模型仍保留当期因子。");
+  }
+
+  function lagTable(row) {
+    const menu={lag1:L("All factors","全部因子"),lag_external:L("External","外部滞后"),shrink:L("Shrunk","收缩滞后")};
+    if (!row || !Object.hasOwn(menu,state.arm)) return "";
+    const spans=data.pairs[row.pair].periods;
+    if (!spans.all.metrics.shrink) return "";
+    const eras={all:L("All","全部"),early:"12–17",middle:"18–22",recent:"23–25",latest:"26+"};
+    const keys=Object.keys(eras).filter(key=>spans[key]);
+    return `<div class="lag-history">
+      <h4>${pairName(row.pair)} · ${L("Adding t−1 by period","分期加入 t−1")}<span>Δ RMSE · bp</span></h4>
+      <table><thead><tr><th>${L("Lag set","滞后项")}</th>${keys.map(key=>`<th>${eras[key]}</th>`).join("")}</tr></thead>
+        <tbody>${Object.entries(menu).map(([arm,label])=>`<tr><th scope="row">${label}</th>${keys.map(key=>{
+          const delta=spans[key].metrics[arm].delta;
+          const title=text(arms[arm])+" · "+text(periods[key])+" · "+signed(delta)+" bp";
+          return `<td><button type="button" data-lag="${arm}" data-span-key="${key}" title="${esc(title)}"
+            aria-label="${esc(title)}" aria-pressed="${state.arm===arm && state.period===key}"
+            class="${delta<0?'improved':''}">${signed(delta)}</button></td>`;
+        }).join("")}</tr>`).join("")}</tbody></table>
+    </div>`;
   }
 
   function mixer(row) {
@@ -170,7 +203,7 @@ export function bindTiming(view, data, state, {zh, esc, t}) {
     ] : [
       [L("MAE, bp","MAE，bp"),num(s.metrics.base.mae)+" → "+num(row.metric.mae)],
       [L("Squared error saved vs zero","相对零收益减少的平方误差"),pct(s.metrics.base.skill)+" → "+pct(row.metric.skill)],
-      [L("Rank-deficient fits","秩不足窗口"),row.metric.rank_loss],
+      [state.arm==="shrink" ? L("Rank loss after penalty","惩罚后仍秩不足的窗口") : L("Rank-deficient fits","秩不足窗口"),row.metric.rank_loss],
     ];
     const clocks = x => "(" + x.usd_close+", "+x.foreign + ")";
     const ac = info.periods.all;
@@ -210,7 +243,7 @@ export function bindTiming(view, data, state, {zh, esc, t}) {
     const mix = blended && current && Number.isFinite(current.span.fixed_residual) ? mixer(current) : null;
     el.innerHTML = `<section class="study-controls">
       <label>${L("Test","对照方案")}
-        <select id="study-arm">${Object.entries(arms).map(([key,names]) =>
+        <select id="study-arm">${variants.map(([key,names]) =>
           `<option value="${key}" ${state.arm===key?"selected":""}>${text(names)}</option>`).join("")}</select>
       </label>
       <div class="ctl study-period" role="group" aria-label="${L("Evaluation dates","检验区间")}">
@@ -247,6 +280,7 @@ export function bindTiming(view, data, state, {zh, esc, t}) {
               : L("This interval excludes zero in this historical comparison. A new sample is needed to confirm the result.",
                 "该历史对照的区间未覆盖零。仍需新样本验证结果。")}</p></div>`
           : `<p class="empty">${L("No matched observations.","本期没有可比样本。")}</p>`}
+        ${lagTable(current)}
         <details class="study-method"><summary>${L("Interval calculation","区间计算方法")}</summary><p class="study-note">${zh
           ? `点为对照减基准的 RMSE，横线为 95% 描述性区间。对同一组误差按 ${data.block} 个观测成块配对抽样 ${data.draws} 次。未重新拟合或校正多重比较。`
           : `Dots show test minus baseline RMSE. Lines show descriptive 95% intervals from ${data.draws} paired draws of ${data.block}-observation blocks. No refitting or multiple-testing correction.`}</p></details>
@@ -289,7 +323,11 @@ export function bindTiming(view, data, state, {zh, esc, t}) {
   });
   el.addEventListener("click", e => {
     const button = e.target.closest("button");
-    if (button?.dataset.epoch) {
+    if (button?.dataset.lag) {
+      state.arm = button.dataset.lag;
+      state.period = button.dataset.spanKey;
+      paint(`[data-lag="${state.arm}"][data-span-key="${state.period}"]`);
+    } else if (button?.dataset.epoch) {
       state.period = button.dataset.epoch;
       paint(`[data-epoch="${state.period}"]`);
     } else if (button?.dataset.studyPair) {
